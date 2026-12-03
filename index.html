@@ -185,11 +185,11 @@ details.help ul { padding-left: 18px; margin: 6px 0 0 }
         </div>
         <div class="grp" id="durGrp">
           <span class="lbl">Length</span>
-          <button class="tb" type="button" data-dur="w" title="Semibreve (7)"><span class="glyph">𝅝</span></button>
-          <button class="tb" type="button" data-dur="h" title="Minim (6)"><span class="glyph">𝅗𝅥</span></button>
-          <button class="tb" type="button" data-dur="q" title="Crotchet (5)"><span class="glyph">♩</span></button>
+          <button class="tb" type="button" data-dur="w" title="Semibreve (1)"><span class="glyph">𝅝</span></button>
+          <button class="tb" type="button" data-dur="h" title="Minim (2)"><span class="glyph">𝅗𝅥</span></button>
+          <button class="tb" type="button" data-dur="q" title="Crotchet (3)"><span class="glyph">♩</span></button>
           <button class="tb" type="button" data-dur="8" title="Quaver (4)"><span class="glyph">♪</span></button>
-          <button class="tb" type="button" data-dur="16" title="Semiquaver (3)"><span class="glyph">𝅘𝅥𝅯</span></button>
+          <button class="tb" type="button" data-dur="16" title="Semiquaver (5)"><span class="glyph">𝅘𝅥𝅯</span></button>
           <button class="tb" type="button" id="tDot" aria-pressed="false" title="Dotted (.)">•</button>
           <button class="tb" type="button" id="tRest" aria-pressed="false" title="Rest (R)"><span class="glyph">𝄽</span></button>
         </div>
@@ -933,8 +933,8 @@ function updateTools() {
   $("tDot").setAttribute("aria-pressed", String(!!inDots)); $("tRest").setAttribute("aria-pressed", String(inRest));
   sheet.classList.toggle("input", inputMode);
   $("hint").textContent = inputMode
-    ? "Note input: click on a staff to put a note there. Click a length to change the note you just entered. Click further along the staff for the next note, or above or below a note to add a harmony note to it. The blue line shows where the next note goes. Keys: A–G add the next note, Shift+A–G add a harmony note, R a rest, Left/Right move between notes, 3–7 change the length, . turns the dot on or off, Up/Down move a semitone. Press N or Esc to stop."
-    : "Click a bar to select it (Shift-click for several); double-click to type its notes. Click a note to select it; Left/Right move to the next or previous note; the length buttons, 3–7 and . change its rhythm and dot. Drag a note up or down to change it, or onto another note to swap them.";
+    ? "Note input: click on a staff to put a note there. Click a length to change the note you just entered. Click further along the staff for the next note, or above or below a note to add a harmony note to it. The blue line shows where the next note goes. Keys: A–G add the next note, Shift+A–G add a harmony note, R a rest, Left/Right move between notes, 1–6 change the length (1 semibreve, 2 minim, 3 crotchet, 4 quaver, 5 semiquaver, 6 demisemiquaver), . turns the dot on or off, Up/Down move a semitone. Press N or Esc to stop."
+    : "Click a bar to select it (Shift-click for several); double-click to type its notes. Click a note to select it; Left/Right move to the next or previous note; the length buttons, 1–6 and . change its rhythm and dot. Drag a note up or down to change it, or onto another note to swap them.";
 }
 $("tInput").onclick = () => { inputMode = !inputMode; if (inputMode && !cursor && selNote) cursor = {pid: selNote.pid, bar: selNote.bar, t: 0}; render(); };
 document.querySelectorAll("#durGrp [data-dur]").forEach(b => b.onclick = () => pickDur(b.dataset.dur));
@@ -960,7 +960,7 @@ document.addEventListener("keydown", e => {
   if (k === "n" || k === "N") { $("tInput").click(); return; }
   if ((k === "ArrowUp" || k === "ArrowDown") && selNote) { e.preventDefault(); nudge(k === "ArrowUp" ? 1 : -1, ctrl ? (k === "ArrowUp" ? 1 : -1) : 0); return; }
   if (k === "Delete" || k === "Backspace") { e.preventDefault(); if (selNote) noteToRest(); else if (sel) clearBars(); return; }
-  const durKey = {"3": "16", "4": "8", "5": "q", "6": "h", "7": "w"}[k];
+  const durKey = {"1": "w", "2": "h", "3": "q", "4": "8", "5": "16", "6": "32"}[k];
   if ((k === "ArrowLeft" || k === "ArrowRight") && (selNote || cursor)) { e.preventDefault(); moveSel(k === "ArrowRight" ? 1 : -1); return; }
   if (durKey) { pickDur(durKey); return; }
   if (k === ".") { toggleDot(); return; }
