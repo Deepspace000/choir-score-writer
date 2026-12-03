@@ -200,11 +200,11 @@ details.help ul { padding-left: 18px; margin: 6px 0 0 }
         </div>
         <div class="grp">
           <span class="lbl">Note</span>
-          <button class="tb" type="button" id="tSharp" title="Sharp (Up arrow raises a semitone)">♯</button>
-          <button class="tb" type="button" id="tFlat" title="Flat (Down arrow lowers a semitone)">♭</button>
+          <button class="tb" type="button" id="tSharp" title="Sharp (Shift+Up raises a semitone)">♯</button>
+          <button class="tb" type="button" id="tFlat" title="Flat (Shift+Down lowers a semitone)">♭</button>
           <button class="tb" type="button" id="tNat" title="Natural">♮</button>
           <button class="tb" type="button" id="tTie" title="Tie to the next note">⁀</button>
-          <button class="tb" type="button" id="tDelNote" title="Turn the note into a rest (Delete)">✕</button>
+          <button class="tb" type="button" id="tDelNote" title="Turn a note into a rest, or remove a rest and close the gap (Delete)">✕</button>
         </div>
         <div class="grp">
           <span class="lbl">Bars</span>
@@ -562,7 +562,8 @@ function render() {
   if (selNote) {
     const n = noteMap.find(m => m.pid === selNote.pid && m.bar === selNote.bar && m.idx === selNote.idx);
     if (n) {
-      const ys = n.isRest ? [staffBoxes.find(s => s.pid === n.pid && s.bar === n.bar).top + 20] : n.ys;
+      const one = !n.isRest && selNote.k != null && selNote.k >= 0 && n.ys.length > 1 && n.ys[selNote.k] != null; /* one note of a chord */
+      const ys = n.isRest ? [staffBoxes.find(s => s.pid === n.pid && s.bar === n.bar).top + 20] : one ? [n.ys[selNote.k]] : n.ys;
       const d = document.createElement("div"); d.className = "nsel";
       const y0 = Math.min(...ys) - 9, y1 = Math.max(...ys) + 9;
       Object.assign(d.style, {left: (n.x - 12) + "px", top: y0 + "px", width: "24px", height: (y1 - y0) + "px"});
@@ -673,7 +674,15 @@ function itemToken(it) {
   const t = body + "/" + it.dur + ".".repeat(it.dots) + (it.trip ? "t" : "") + (it.tie && !it.rest ? "~" : "") + (it.lyric && !it.rest ? ":" + it.lyric.replace(/ /g, "_") : "");
   return (marks ? marks + " " : "") + t;
 }
-function barString(items) { return items.map(itemToken).join(" "); }
+/* neighbouring plain rests are joined into the fewest rests; a bar of nothing but rests becomes a whole-bar rest */
+function barString(items) {
+  if (items.length && items.every(i => i.rest && !i.marks.length)) return "";
+  const out = []; let run = 0;
+  const flush = () => { if (run > 1e-9) out.push(...restsFor(run)); run = 0; };
+  items.forEach(i => { if (i.rest && !i.trip && !i.marks.length) run += i.q; else { flush(); out.push(i); } });
+  flush();
+  return out.map(itemToken).join(" ");
+}
 const FILLS = [["w",0,4],["h",1,3],["h",0,2],["q",1,1.5],["q",0,1],["8",1,.75],["8",0,.5],["16",1,.375],["16",0,.25],["32",0,.125]];
 function restsFor(len) { const out = []; let left = len; for (const [d, dots, q] of FILLS) while (left >= q - 1e-9) { out.push({dur: d, dots, trip: false, tie: false, lyric: "", marks: [], rest: true, pitches: [], q}); left -= q; } return out; }
 function fitDur(dur, dots, room) {
@@ -719,7 +728,13 @@ function localPt(e) { const r = sheet.getBoundingClientRect(); return {x: e.clie
 function noteAt(p) {
   let best = null, bd = 1e9;
   noteMap.forEach(n => {
-    if (n.isRest) return; const dx = Math.abs(n.x - p.x); if (dx > 11) return;
+    const dx = Math.abs(n.x - p.x); if (dx > 11) return;
+    if (n.isRest) { /* rests are picked outside note input; in note input a click there writes a note instead */
+      if (inputMode) return;
+      const box = staffBoxes.find(s => s.pid === n.pid && s.bar === n.bar); if (!box) return;
+      const dy = Math.abs(box.top + 20 - p.y); if (dy < 16 && dx + dy < bd) { bd = dx + dy; best = {n, k: -1}; }
+      return;
+    }
     n.ys.forEach((y, k) => { const dy = Math.abs(y - p.y); if (dy < 7 && dx + dy < bd) { bd = dx + dy; best = {n, k}; } });
   });
   return best;
@@ -759,7 +774,7 @@ sheet.addEventListener("touchstart", e => { const t = e.touches[0]; if (!t) retu
 sheet.addEventListener("pointerdown", e => {
   if (e.button > 0) return;
   const p = localPt(e), hit = noteAt(p);
-  if (hit) { drag = {hit, p0: p, moved: false, dia: 0, swap: null, lastMidi: hit.n.it.pitches[hit.k].midi}; sheet.setPointerCapture(e.pointerId); e.preventDefault(); return; }
+  if (hit) { drag = {hit, p0: p, moved: false, dia: 0, swap: null, lastMidi: hit.n.isRest ? null : hit.n.it.pitches[hit.k].midi}; sheet.setPointerCapture(e.pointerId); e.preventDefault(); return; }
   const box = staffAt(p);
   if (inputMode && box) { e.preventDefault(); placeAt(box, p); return; }
   const b = barAt(p);
@@ -768,7 +783,7 @@ sheet.addEventListener("pointerdown", e => {
   selNote = null; $("fromBar").value = Math.min(sel.a, sel.b) + 1; render();
 });
 sheet.addEventListener("pointermove", e => {
-  if (!drag) return;
+  if (!drag || drag.hit.n.isRest) return;
   const p = localPt(e), dx = p.x - drag.p0.x, dy = p.y - drag.p0.y;
   if (!drag.moved && Math.hypot(dx, dy) < 4) return;
   drag.moved = true;
@@ -796,7 +811,12 @@ function endDrag(e) {
   if (!drag) return;
   const d = drag; drag = null; clearGhost();
   const n = d.hit.n;
-  if (!d.moved) { selNote = {pid: n.pid, bar: n.bar, idx: n.idx, k: d.hit.k}; sel = null; cursor = {pid: n.pid, bar: n.bar, t: n.it.start + n.it.q}; preview(n.it.pitches[d.hit.k].midi, n.kind); render(); return; }
+  if (!d.moved) {
+    selNote = {pid: n.pid, bar: n.bar, idx: n.idx, k: d.hit.k}; sel = null;
+    cursor = {pid: n.pid, bar: n.bar, t: n.isRest ? n.it.start : n.it.start + n.it.q}; /* on a rest, a typed note goes in its place */
+    if (!n.isRest) preview(n.it.pitches[d.hit.k].midi, n.kind);
+    render(); return;
+  }
   if (d.swap) {
     const m = d.swap;
     commit(() => {
@@ -807,8 +827,9 @@ function endDrag(e) {
     selNote = {pid: m.pid, bar: m.bar, idx: m.idx}; render(); return;
   }
   if (!d.dia) return;
-  commit(() => changeItem(n.pid, n.bar, n.idx, it => { const o = it.pitches[d.hit.k]; if (o) it.pitches[d.hit.k] = fromDia(diaOf(o) + d.dia); }));
-  selNote = {pid: n.pid, bar: n.bar, idx: n.idx}; render();
+  let moved = null;
+  commit(() => changeItem(n.pid, n.bar, n.idx, it => { const o = it.pitches[d.hit.k]; if (o) moved = it.pitches[d.hit.k] = fromDia(diaOf(o) + d.dia); }));
+  selNote = {pid: n.pid, bar: n.bar, idx: n.idx, k: keyIndexOf(moved)}; render();
 }
 sheet.addEventListener("pointerup", endDrag);
 sheet.addEventListener("pointercancel", () => { drag = null; clearGhost(); });
@@ -821,7 +842,7 @@ function placeAt(box, p) {
   let near = null; mine.forEach(n => { if (!n.isRest && Math.abs(n.x - p.x) < 14 && (!near || Math.abs(n.x - p.x) < Math.abs(near.x - p.x))) near = n; });
   if (near && !inRest) {
     if (!near.it.pitches.some(q => q.midi === newPitch.midi)) commit(() => changeItem(box.pid, box.bar, near.idx, it => { it.pitches.push(newPitch); }));
-    selNote = {pid: box.pid, bar: box.bar, idx: near.idx}; sel = null;
+    selNote = {pid: box.pid, bar: box.bar, idx: near.idx}; sel = null; selNote.k = keyIndexOf(newPitch);
     if (!cursor || cursor.pid !== box.pid) advanceCursor(box.pid, box.bar, near.it.start + near.it.q); /* otherwise the next note still goes after the last one entered */
     preview(newPitch.midi, box.kind); render(); return;
   }
@@ -876,7 +897,7 @@ function moveSel(dir) {
     if (!now.length) { selNote = null; cursor = {pid, bar, t: 0}; $("fromBar").value = bar + 1; render(); return; }
     if (idx >= 0 && idx < now.length) {
       const it = now[idx];
-      selNote = {pid, bar, idx}; sel = null; cursor = {pid, bar, t: it.start + it.q}; $("fromBar").value = bar + 1;
+      selNote = {pid, bar, idx}; sel = null; cursor = {pid, bar, t: it.rest ? it.start : it.start + it.q}; $("fromBar").value = bar + 1;
       if (!it.rest) preview(it.pitches[it.pitches.length - 1].midi, kindOf(pid));
       render(); return;
     }
@@ -895,24 +916,55 @@ function addChordLetter(letter) { /* Shift+letter: harmony note above the top no
   commit(() => changeItem(selNote.pid, selNote.bar, selNote.idx, x => { if (!x.pitches.some(q => q.midi === np.midi)) x.pitches.push(np); }));
   preview(np.midi, kindOf(selNote.pid)); render();
 }
-function nudge(semis, oct) {
+/* after a chord is re-sorted, find where a moved note ended up */
+function keyIndexOf(p) { const it = selItem(); if (!p || !it) return undefined; const i = it.pitches.findIndex(q => q.midi === p.midi); return i < 0 ? undefined : i; }
+/* move the selected note (or just the chosen note of a chord): mode "step" = one line or space, "semi" = semitone, "oct" = octave */
+function nudge(dir, mode) {
   const it = selItem(); if (!it || it.rest) return;
-  const k = selNote.k != null && selNote.k < it.pitches.length ? selNote.k : null;
-  commit(() => changeItem(selNote.pid, selNote.bar, selNote.idx, x => { x.pitches = x.pitches.map((p, i) => (k == null || i === k) ? (oct ? mkPitch(p.step, p.alter, p.oct + oct) : fromMidi(p.midi + semis)) : p); }));
-  const it2 = selItem(); if (it2 && it2.pitches[0]) preview(it2.pitches[it2.pitches.length - 1].midi, kindOf(selNote.pid));
+  const k = selNote.k != null && selNote.k >= 0 && selNote.k < it.pitches.length ? selNote.k : null;
+  const move = p => mode === "oct" ? mkPitch(p.step, p.alter, p.oct + dir) : mode === "semi" ? fromMidi(p.midi + dir) : fromDia(diaOf(p) + dir);
+  let moved = null;
+  commit(() => changeItem(selNote.pid, selNote.bar, selNote.idx, x => {
+    x.pitches = x.pitches.map((p, i) => {
+      if (k != null && i !== k) return p;
+      let q = move(p);
+      if (k != null) for (let g = 0; g < 12 && x.pitches.some((o, j) => j !== i && o.midi === q.midi); g++) q = move(q); /* skip past the chord's other notes */
+      return (moved = q);
+    });
+  }));
+  if (k != null) { selNote.k = keyIndexOf(moved); render(); }
+  if (moved) preview(moved.midi, kindOf(selNote.pid));
+}
+/* Alt+Up/Down: choose the next note up or down inside a chord */
+function chordStep(dir) {
+  const it = selItem(); if (!it || it.rest || it.pitches.length < 2) return;
+  const k = selNote.k != null && selNote.k >= 0 ? selNote.k : (dir > 0 ? -1 : it.pitches.length);
+  selNote.k = Math.max(0, Math.min(it.pitches.length - 1, k + dir));
+  preview(it.pitches[selNote.k].midi, kindOf(selNote.pid)); render();
 }
 function setAcc(alter) {
   const it = selItem(); if (!it || it.rest) return;
   const k = selNote.k != null && selNote.k < it.pitches.length ? selNote.k : null;
   commit(() => changeItem(selNote.pid, selNote.bar, selNote.idx, x => { x.pitches = x.pitches.map((p, i) => (k == null || i === k) ? (alter === 0 ? {...mkPitch(p.step, 0, p.oct), acc: keyAlter(p.step) ? "n" : ""} : mkPitch(p.step, alter, p.oct)) : p); }));
 }
-function noteToRest() { const it = selItem(); if (!it) return; commit(() => changeItem(selNote.pid, selNote.bar, selNote.idx, x => { x.rest = true; x.pitches = []; x.lyric = ""; x.tie = false; })); }
+/* deleting a rest closes the gap: later notes in the bar move back and the space goes to the end of the bar */
+function deleteRest() {
+  const s = selNote, parsed = parseBar(score.bars[s.pid][s.bar]), it = parsed.items[s.idx]; if (!it || !it.rest) return;
+  const items = parsed.items.filter((x, i) => i !== s.idx);
+  if (it.marks.length && items[s.idx]) items[s.idx].marks = [...it.marks, ...items[s.idx].marks];
+  const sum = items.reduce((a, x) => a + x.q, 0); items.push(...restsFor(barQ(score) - sum));
+  commit(() => { score.bars[s.pid][s.bar] = barString(items); });
+  const after = parseBar(score.bars[s.pid][s.bar]).items;
+  if (!after.length) selNote = null; else selNote = {pid: s.pid, bar: s.bar, idx: Math.min(s.idx, after.length - 1)};
+  render();
+}
+function noteToRest() { const it = selItem(); if (!it) return; if (it.rest) return deleteRest(); commit(() => changeItem(selNote.pid, selNote.bar, selNote.idx, x => { x.rest = true; x.pitches = []; x.lyric = ""; x.tie = false; })); }
 function toggleTie() { const it = selItem(); if (!it || it.rest) return; commit(() => changeItem(selNote.pid, selNote.bar, selNote.idx, x => { x.tie = !x.tie; })); }
 function setDurSelected() {
   const it = selItem(); if (!it) return;
   const keepP = it.rest ? null : it.pitches; const s = selNote, want = BASEQ[inDur] * (inDots ? 1.5 : 1);
   let res = null; commit(() => { res = writeAt(s.pid, s.bar, it.start, keepP, {dur: inDur, dots: inDots}); });
-  if (res) { selNote = {pid: s.pid, bar: s.bar, idx: res.idx}; advanceCursor(s.pid, s.bar, it.start + res.q); }
+  if (res) { selNote = {pid: s.pid, bar: s.bar, idx: res.idx}; advanceCursor(s.pid, s.bar, it.rest ? it.start : it.start + res.q); }
   render();
   if (res && res.q < want - 1e-9) flash("No room left in this bar for that length");
 }
@@ -957,8 +1009,8 @@ function updateTools() {
   $("tDot").setAttribute("aria-pressed", String(!!inDots)); $("tRest").setAttribute("aria-pressed", String(inRest));
   sheet.classList.toggle("input", inputMode);
   $("hint").textContent = inputMode
-    ? "Note input: click on a staff to put a note there. Click a length to change the note you just entered. Click further along the staff for the next note, or above or below a note to add a harmony note to it. The blue line shows where the next note goes. Keys: A–G add the next note, Shift+A–G add a harmony note, R a rest, Left/Right move between notes, 1–6 change the length (1 semibreve, 2 minim, 3 crotchet, 4 quaver, 5 semiquaver, 6 demisemiquaver), . turns the dot on or off, Up/Down move a semitone. Press N or Esc to stop."
-    : "Click a bar to select it (Shift-click for several); double-click to type its notes. Click a note to select it; Left/Right move to the next or previous note; the length buttons, 1–6 and . change its rhythm and dot. Drag a note up or down to change it, or onto another note to swap them.";
+    ? "Note input: click on a staff to put a note there. Click a length to change the note you just entered. Click further along the staff for the next note, or above or below a note to add a harmony note to it. The blue line shows where the next note goes. Keys: A–G add the next note, Shift+A–G add a harmony note, R a rest, Left/Right move between notes, 1–6 change the length (1 semibreve, 2 minim, 3 crotchet, 4 quaver, 5 semiquaver, 6 demisemiquaver), . turns the dot on or off, Up/Down move the note a step on the staff (Shift: a semitone, Ctrl: an octave), Alt+Up/Down pick a note inside a chord. Press N or Esc to stop."
+    : "Click a bar to select it (Shift-click for several); double-click to type its notes. Click a note or rest to select it (Delete turns a note into a rest, or removes a rest and closes the gap; A–G turns a rest into a note); Left/Right move to the next or previous note; Up/Down move it a step on the staff (Shift: a semitone, Ctrl: an octave); click one note of a chord, or use Alt+Up/Down, to change just that note; the length buttons, 1–6 and . change its rhythm and dot. Drag a note up or down to change it, or onto another note to swap them.";
 }
 $("tInput").onclick = () => { inputMode = !inputMode; if (inputMode && !cursor && selNote) cursor = {pid: selNote.pid, bar: selNote.bar, t: 0}; render(); };
 document.querySelectorAll("#durGrp [data-dur]").forEach(b => b.onclick = () => pickDur(b.dataset.dur));
@@ -1020,14 +1072,19 @@ document.addEventListener("keydown", e => {
   if (ctrl && k.toLowerCase() === "y") { e.preventDefault(); $("redo").click(); return; }
   if (ctrl && !/Arrow/.test(k)) return;
   if (k === "n" || k === "N") { $("tInput").click(); return; }
-  if ((k === "ArrowUp" || k === "ArrowDown") && selNote) { e.preventDefault(); nudge(k === "ArrowUp" ? 1 : -1, ctrl ? (k === "ArrowUp" ? 1 : -1) : 0); return; }
+  if ((k === "ArrowUp" || k === "ArrowDown") && selNote) {
+    e.preventDefault(); const dir = k === "ArrowUp" ? 1 : -1;
+    if (e.altKey) chordStep(dir); else nudge(dir, ctrl ? "oct" : e.shiftKey ? "semi" : "step");
+    return;
+  }
   if (k === "Delete" || k === "Backspace") { e.preventDefault(); if (selNote) noteToRest(); else if (sel) clearBars(); return; }
   const durKey = {"1": "w", "2": "h", "3": "q", "4": "8", "5": "16", "6": "32"}[k];
   if ((k === "ArrowLeft" || k === "ArrowRight") && (selNote || cursor)) { e.preventDefault(); moveSel(k === "ArrowRight" ? 1 : -1); return; }
   if (durKey) { pickDur(durKey); return; }
   if (k === ".") { toggleDot(); return; }
-  if (inputMode && /^[a-gA-G]$/.test(k) && e.shiftKey && selNote) { e.preventDefault(); addChordLetter(k.toUpperCase()); return; }
-  if (inputMode && /^[a-gA-G]$/.test(k)) { e.preventDefault(); enterLetter(k.toUpperCase()); return; }
+  const onRest = !!(selItem() && selItem().rest);
+  if (inputMode && /^[a-gA-G]$/.test(k) && e.shiftKey && selNote && !onRest) { e.preventDefault(); addChordLetter(k.toUpperCase()); return; }
+  if ((inputMode || onRest) && /^[a-gA-G]$/.test(k)) { e.preventDefault(); enterLetter(k.toUpperCase()); return; }
   if (inputMode && (k === "r" || k === "R" || k === "0")) { e.preventDefault(); enterLetter("R"); return; }
 });
 
