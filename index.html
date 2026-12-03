@@ -157,7 +157,7 @@ details.help ul { padding-left: 18px; margin: 6px 0 0 }
       <details class="menu" id="fileMenu">
         <summary class="btn">File ▾</summary>
         <div class="pop">
-          <button type="button" id="imJson">Open a file…<small>.json, MIDI, MusicXML (.musicxml .xml .mxl), .zip, or a WAV/MP3 of a melody</small></button>
+          <button type="button" id="imJson">Open a file…<small>.json, MIDI, MusicXML (.musicxml .xml .mxl), .zip; a PDF or photo of a score (PDF, PNG, JPG), read by Claude; or a WAV/MP3 of a melody</small></button>
           <button type="button" id="exJson">Save as project<small>.json, opens here again exactly</small></button>
           <button type="button" id="exXml">Save as MusicXML<small>for MuseScore, Sibelius, Dorico (in a .zip)</small></button>
           <button type="button" id="exMid">Save as MIDI<small>.mid in a .zip</small></button>
@@ -169,7 +169,7 @@ details.help ul { padding-left: 18px; margin: 6px 0 0 }
           <div class="note" id="dlNote" hidden>Downloads work when this page is open in Claude.</div>
         </div>
       </details>
-      <input type="file" id="fileIn" accept=".json,.mid,.midi,.musicxml,.xml,.mxl,.zip,.wav,.mp3,.m4a,.ogg,.flac,audio/*" hidden>
+      <input type="file" id="fileIn" accept=".json,.mid,.midi,.musicxml,.xml,.mxl,.zip,.pdf,.png,.jpg,.jpeg,.webp,.wav,.mp3,.m4a,.ogg,.flac,image/*,audio/*" hidden>
     </div>
   </header>
 
@@ -1634,6 +1634,108 @@ $("apGo").onclick = () => {
   $("audioPanel").hidden = true; pendingAudio = null;
   note(`Wrote the recording into ${score.parts.find(p => p.id === pid).name}, bars ${start + 1}–${bars.length}. Play it back and drag any wrong notes into place.`);
 };
+/* ---------- reading a PDF or picture of a score (Claude looks at each page) ---------- */
+function formatSpec() { const p = buildPrompt({request: "", rounds: []}, false); return p.slice(p.indexOf("HOW BARS ARE WRITTEN"), p.indexOf("CURRENT SCORE")).trim(); }
+function loadScript(src) { return new Promise((ok, bad) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => bad(new Error("The PDF reader couldn't load. Check the connection.")); document.head.appendChild(s); }); }
+let pdfReady = null;
+function loadPdfJs() {
+  const base = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
+  /* the worker script runs on the page itself (no separate worker thread), which the artifact frame allows */
+  return pdfReady ||= loadScript(base + "pdf.min.js").then(() => loadScript(base + "pdf.worker.min.js")).then(() => { pdfjsLib.GlobalWorkerOptions.workerSrc = base + "pdf.worker.min.js"; }).catch(e => { pdfReady = null; throw e; });
+}
+function canvasJpeg(c) { return new Promise(ok => c.toBlob(ok, "image/jpeg", 0.88)); }
+async function imageToJpeg(blob, maxSide = 2000) {
+  const bm = await createImageBitmap(blob), k = Math.min(1, maxSide / Math.max(bm.width, bm.height));
+  const c = document.createElement("canvas"); c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k);
+  const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(bm, 0, 0, c.width, c.height);
+  return canvasJpeg(c);
+}
+async function pdfPages(bytes, maxPages) {
+  await loadPdfJs();
+  const doc = await pdfjsLib.getDocument({data: bytes}).promise, n = Math.min(doc.numPages, maxPages), out = [];
+  for (let i = 1; i <= n; i++) {
+    $("status").textContent = `Preparing page ${i} of ${n}…`;
+    const page = await doc.getPage(i), v1 = page.getViewport({scale: 1}), v = page.getViewport({scale: Math.min(3, 1800 / v1.width)});
+    const c = document.createElement("canvas"); c.width = Math.round(v.width); c.height = Math.round(v.height);
+    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+    await page.render({canvasContext: g, viewport: v, intent: "print"}).promise; /* "print" draws without waiting for animation frames, so it also works in a background tab */
+    out.push(await canvasJpeg(c));
+  }
+  return {pages: out, total: doc.numPages};
+}
+function readPrompt(s, i, n, first) {
+  const ctx = first ? "" : `\nTHE PIECE SO FAR (keep these part ids, names and clefs; this page carries on from bar ${s.nbars + 1}):\n${JSON.stringify({meta: {title: s.title, tempo: s.tempo, time: s.time, key: s.key}, parts: s.parts})}\n`;
+  return `The image is page ${i + 1} of ${n} of a printed or handwritten music score. Transcribe exactly what is written on THIS page into the score format below, so a choir director can go on editing it. Reply with ONLY one JSON object.
+
+${formatSpec()}
+${ctx}
+HOW TO TRANSCRIBE
+- Write the notes as printed, bar by bar, in order. Do not add, improve or complete anything. If a repeat or ending is shown, write the bars in printed order once.
+- Piano or keyboard: two parts, right hand (kind "piano", clef "treble", id "PR") and left hand (kind "piano", clef "bass", id "PL").
+- Choir in close score (soprano and alto sharing a treble staff, tenor and bass sharing a bass staff): split into four voice parts S, A, T, B; stems up are the upper voice. Tenor gets clef "treble8vb" when it has its own staff with a treble clef and an 8 below; always write sounding pitch.
+- Single-line voices or instruments: one part each, kind "voice", with a short id (S, A, T, B, or P1, P2...).
+- Lyrics under a vocal line go on its notes. Dynamics go before their note as !p, !mf, !cresc. and so on.
+- A pickup (anacrusis) bar: start it with rests so the bar is full.
+- Every bar must add up to the time signature; if a bar is unclear, write your best reading and mention it in "notes".
+
+REPLY
+{
+  ${first ? `"meta": {"title": "…", "tempo": 90, "time": "4/4", "key": "C"},\n  "parts": [{"id": "S", "name": "Soprano", "clef": "treble", "kind": "voice"}],\n  ` : ""}"bars": {"S": ["bar tokens", "next bar tokens"]},
+  "notes": "One short sentence on anything you could not read, or empty."
+}
+Every part listed must have the same number of bars on this page (use "" for a bar of rest).${first ? " Use the printed title, tempo (♩ = number, or a sensible number for a word like Andante), time signature and key signature." : ""}`;
+}
+async function openScorePicture(f, bytes, title, ext) {
+  const sample = await samplePromise;
+  if (!sample || sampleOff) throw new Error("Reading a PDF or picture of a score needs Claude, so it only works in the Claude version of this app. MIDI, MusicXML and .json files open everywhere.");
+  const lim = await sample.limits().catch(() => null);
+  if (!lim || !lim.images) throw new Error("This view can't send pictures to Claude, so the score can't be read here.");
+  if (ctl) throw new Error("Wait for Claude to finish the current request first.");
+  ctl = new AbortController(); setBusy(true);
+  const MAXP = 12;
+  const s = {title, tempo: 90, time: "4/4", key: "C", parts: [], bars: {}, nbars: 0, pianoSound: score.pianoSound};
+  const notes = []; let read = 0, total = 1;
+  log.push({who: "you", text: `Read the score “${f.name}”`}); renderLog();
+  try {
+    let pages;
+    if (ext === "pdf") { const r = await pdfPages(bytes, MAXP); pages = r.pages; total = r.total; }
+    else { pages = [await imageToJpeg(new Blob([bytes], {type: f.type || "image/" + ext}))]; }
+    for (let i = 0; i < pages.length; i++) {
+      $("status").textContent = `Claude is reading page ${i + 1} of ${pages.length}… (this can take a minute a page)`;
+      const r = await sample.json(readPrompt(s, i, pages.length, i === 0), {images: [pages[i]], signal: ctl.signal, cache: false, modelTier: $("tier").value});
+      if (!r || typeof r !== "object") throw {code: "invalid_json"};
+      if (i === 0) {
+        const m = r.meta || {};
+        if (m.title) s.title = String(m.title); if (m.tempo) s.tempo = +m.tempo; if (m.time) s.time = String(m.time); if (m.key && String(m.key) in FIFTHS) s.key = String(m.key);
+      }
+      (Array.isArray(r.parts) ? r.parts : []).forEach(p => {
+        if (!p || !p.id || s.parts.find(x => x.id === String(p.id))) return;
+        s.parts.push({id: String(p.id), name: String(p.name || p.id), clef: ["treble", "treble8vb", "bass"].includes(p.clef) ? p.clef : "treble", kind: p.kind === "piano" ? "piano" : "voice"});
+        s.bars[String(p.id)] = blankBars(s.nbars);
+      });
+      let add = 0;
+      Object.entries(r.bars || {}).forEach(([pid, list]) => {
+        if (!s.bars[pid]) { s.parts.push({id: pid, name: pid, clef: "treble", kind: "voice"}); s.bars[pid] = blankBars(s.nbars); }
+        const arr = Array.isArray(list) ? list : Object.keys(list || {}).sort((a, b) => a - b).map(k => list[k]);
+        arr.forEach((v, j) => { s.bars[pid][s.nbars + j] = Array.isArray(v) ? v.join(" ") : String(v ?? ""); });
+        add = Math.max(add, arr.length);
+      });
+      s.nbars += add; s.parts.forEach(p => { const a = s.bars[p.id]; while (a.length < s.nbars) a.push(""); });
+      if (r.notes) notes.push(`page ${i + 1}: ${String(r.notes)}`);
+      read++;
+    }
+  } catch (e) {
+    const code = e && e.code;
+    if (!read) { throw new Error(code === "cancelled" ? "Stopped." : ERR[code] || (e && e.message) || ERR.upstream_error); }
+    notes.push(code === "cancelled" ? "stopped before the end" : "a later page couldn't be read");
+  } finally { ctl = null; setBusy(false); $("status").textContent = ""; }
+  if (!s.parts.length || !s.nbars) throw new Error("No music could be read from that file.");
+  s.parts.sort((a, b) => (a.kind === "piano") - (b.kind === "piano"));
+  commit(() => { score = normalise(s); }); sel = null; selNote = null; render();
+  const more = total > MAXP ? ` Only the first ${MAXP} of ${total} pages were read; open the rest as a separate file and copy the bars across.` : "";
+  note(`Read ${read} page${read === 1 ? "" : "s"} of “${f.name}”: ${score.nbars} bars for ${score.parts.map(p => p.name).join(", ")}. Play it through and fix anything misread by dragging notes or double-clicking a bar.${more}${notes.filter(x => !/:\s*$/.test(x)).length ? " Claude's notes: " + notes.join("; ") : ""}`);
+}
+
 async function openFile(f) {
   const name = f.name, ext = (name.split(".").pop() || "").toLowerCase();
   const bytes = new Uint8Array(await f.arrayBuffer());
@@ -1652,6 +1754,7 @@ async function openFile(f) {
     k = pick(/\.(wav|mp3|m4a|ogg|flac)$/i); if (k) { const notes = await analyseAudio(files[k].slice().buffer); if (!notes.length) throw new Error("No clear notes were heard in that recording."); return openAudioPanel(notes, k); }
     throw new Error("Nothing in that .zip could be opened.");
   }
+  if (ext === "pdf" || /^(png|jpe?g|webp|gif)$/.test(ext) || (f.type || "").startsWith("image/")) return openScorePicture(f, bytes, title, ext);
   if (/^(wav|mp3|m4a|ogg|flac|aac|webm)$/.test(ext) || (f.type || "").startsWith("audio/")) {
     $("status").textContent = "Listening to the recording…";
     try { const notes = await analyseAudio(bytes.buffer); if (!notes.length) throw new Error("No clear notes were heard in that recording."); openAudioPanel(notes, name); }
