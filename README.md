@@ -5,6 +5,7 @@ A one-page app for writing choral music: SATB and piano. Type what you want in p
 - Score drawn with VexFlow, with lyrics, dynamics, ties, triplets and a tenor clef with the 8 below.
 - Write an accompaniment for a melody: pick the melody staff, piano or choir harmony, a style and the bars.
 - Lyrics on one straight line per staff with hyphens, in a Times-style text face (Tinos).
+- Play in from a MIDI keyboard: Record / Play / Stop, one-bar count-in, a metronome you can switch on and off mid-take, snap to crotchets, quavers or semiquavers (Chrome or Edge; MIDI does not work inside Claude or on iPad).
 - Drag notes to change them; note input mode (click on a staff, or type A–G).
 - Select bars, then copy, paste, insert, clear or delete them.
 - Playback with seven piano sounds and soft choir voices; mute parts to make rehearsal tracks.

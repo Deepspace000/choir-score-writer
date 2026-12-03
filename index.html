@@ -85,6 +85,9 @@ button { cursor: pointer }
 .tb:disabled { opacity: .4; cursor: default }
 .tb[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent) }
 .tb .glyph { font-family: "Noto Music", "Segoe UI Symbol", "Bravura Text", serif; font-size: 20px; line-height: 1 }
+.tb.rec { color: #C0262F; font-weight: 600 }
+.tb.rec.on { background: #C0262F; color: #fff; border-color: #C0262F }
+#recInfo { font-weight: 600; color: var(--ink) }
 .selinfo { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums }
 .hit.bad { background: rgba(176,34,46,.10); border-color: rgba(176,34,46,.5) }
 .hit.playing { background: var(--play) }
@@ -221,6 +224,26 @@ details.help ul { padding-left: 18px; margin: 6px 0 0 }
           <span class="lbl">Staves</span>
           <button class="tb" type="button" id="sEdit" title="Add, remove, rename or reorder staves">Add / remove…</button>
         </div>
+      </div>
+      <div class="tools2" id="recBar" role="toolbar" aria-label="Record from a MIDI keyboard">
+        <div class="grp">
+          <span class="lbl">Keyboard</span>
+          <button class="tb" type="button" id="midiBtn" title="Use a MIDI keyboard plugged into this computer">🎹 Connect</button>
+          <span class="selinfo" id="midiInfo">Not connected</span>
+        </div>
+        <div class="grp">
+          <label class="lbl" for="recPart">Record into</label><select id="recPart" class="chip"></select>
+          <label class="lbl" for="recQ" style="margin-left:6px">Snap to</label>
+          <select id="recQ" class="chip"><option value="1">Crotchets</option><option value="0.5">Quavers</option><option value="0.25" selected>Semiquavers</option></select>
+        </div>
+        <div class="grp">
+          <button class="tb rec" type="button" id="recBtn" title="Record from the bar in ‘From bar’, after a one-bar count-in">● Record</button>
+          <button class="tb" type="button" id="recPlay" title="Play from the bar in ‘From bar’">▶ Play</button>
+          <button class="tb" type="button" id="recStop" title="Stop recording or playing">■ Stop</button>
+          <button class="tb" type="button" id="metBtn" aria-pressed="true" title="Metronome clicks; can be switched on and off while recording">♩ Metronome</button>
+          <label class="toggle"><input type="checkbox" id="recAlong" checked> Hear the other parts</label>
+        </div>
+        <span class="selinfo" id="recInfo" aria-live="polite"></span>
       </div>
       <div class="paper" id="paper"><div class="sheet" id="sheet"></div></div>
       <p class="hint" id="hint">Click a bar to select it (Shift-click for several); double-click to type its notes. Drag a note up or down to change it, or onto another note to swap them. Parts can be muted with the buttons above the score.</p>
@@ -688,7 +711,7 @@ function auditionPiano() {
     playGain = keep;
   } catch (e) {}
 }
-function refresh() { syncMeta(); renderMixer(); render(); renderLog(); if (!$("editor").hidden && selBar != null) fillEditor(); }
+function refresh() { syncMeta(); renderMixer(); fillRecPart(); render(); renderLog(); if (!$("editor").hidden && selBar != null) fillEditor(); }
 
 /* ---------- bar editor ---------- */
 function openEditor(b) { selBar = b; sel = {a: b, b}; $("fromBar").value = b + 1; $("editor").hidden = false; fillEditor(); render(); }
@@ -1528,7 +1551,7 @@ function buildEvents(s) {
         const next = {};
         if (!it.rest) it.pitches.forEach(pt => {
           let e = open[pt.midi];
-          if (e) e.d = t + it.q - e.t; else { e = {t, d: it.q, m: pt.midi, kind: p.kind}; ev.push(e); }
+          if (e) e.d = t + it.q - e.t; else { e = {t, d: it.q, m: pt.midi, kind: p.kind, pid: p.id}; ev.push(e); }
           if (it.tie) next[pt.midi] = e;
         });
         open = next; t += it.q;
@@ -1575,6 +1598,120 @@ function startPlay() {
   $("play").textContent = "■ Stop";
 }
 $("play").onclick = () => playing ? stopPlay() : startPlay();
+
+/* ---------- MIDI keyboard: play live, record into a staff ---------- */
+let midiAccess = null, rec = null, metOn = true, pedal = false;
+const live = {}, held = new Set();
+function fillRecPart() {
+  const s = $("recPart"), keep = s.value; s.innerHTML = "";
+  score.parts.forEach(p => s.add(new Option(p.name, p.id)));
+  s.value = score.parts.some(p => p.id === keep) ? keep : score.parts[0].id;
+}
+function midiInfo(t) { $("midiInfo").textContent = t; }
+async function connectMidi() {
+  if (!navigator.requestMIDIAccess) { midiInfo("This browser can't use MIDI keyboards (Safari and iPad can't). Use Chrome or Edge on a computer or Android."); return; }
+  try { midiAccess = await navigator.requestMIDIAccess({sysex: false}); hookMidi(); }
+  catch (e) { midiInfo(window.claude ? "Keyboards can't connect inside Claude. Open the app from deepspace000.github.io/choir-score-writer in Chrome or Edge." : "The browser didn't allow MIDI. Allow it in the address bar, then press Connect again."); }
+}
+function hookMidi() {
+  const names = [];
+  midiAccess.inputs.forEach(inp => { inp.onmidimessage = onMidi; names.push(inp.name); });
+  midiInfo(names.length ? "Connected: " + names.join(", ") : "No MIDI keyboard found. Plug one in; it connects by itself.");
+  $("midiBtn").setAttribute("aria-pressed", String(!!names.length));
+  midiAccess.onstatechange = hookMidi;
+}
+function audioTimeOf(stamp) { return actx.currentTime - Math.max(0, (performance.now() - (stamp || performance.now())) / 1000); }
+function onMidi(e) {
+  const [st, a, b] = e.data, type = st & 0xF0;
+  if (type === 0x90 && b > 0) noteOn(a, b, e.timeStamp);
+  else if (type === 0x80 || (type === 0x90 && b === 0)) noteOff(a, e.timeStamp);
+  else if (type === 0xB0 && a === 64) { pedal = b >= 64; if (!pedal) { held.forEach(m => noteOff(m, e.timeStamp, true)); held.clear(); } }
+}
+function noteOn(m, vel, stamp) {
+  initAudio(); actx.resume();
+  if (live[m]) release(m);
+  const pid = $("recPart").value, kind = kindOf(pid), t = actx.currentTime + 0.005;
+  const g = actx.createGain(); g.connect(master); g.connect(wet);
+  const keep = playGain; playGain = g;
+  if (kind === "piano") playPiano(m, t, 20, 0.06 + 0.2 * vel / 127); else playVoice(m, t, 20, 0.03 + 0.07 * vel / 127);
+  playGain = keep; live[m] = g; held.delete(m);
+  $("recInfo").textContent = rec ? $("recInfo").textContent : "♪ " + pname(fromMidi(m));
+  if (rec && rec.t0 != null) {
+    const at = audioTimeOf(stamp) - rec.t0 - rec.lat;
+    if (rec.open[m]) { rec.open[m].off = at; rec.notes.push(rec.open[m]); } /* same key struck again while held by the pedal */
+    rec.open[m] = {m, on: at};
+  }
+}
+function release(m) { const g = live[m]; if (!g) return; delete live[m]; g.gain.setTargetAtTime(0, actx.currentTime, 0.07); setTimeout(() => g.disconnect(), 1200); }
+function noteOff(m, stamp, fromPedal) {
+  if (pedal && !fromPedal) { held.add(m); }
+  else release(m);
+  if (rec && rec.open[m] && !(pedal && !fromPedal)) { const n = rec.open[m]; delete rec.open[m]; n.off = audioTimeOf(stamp) - rec.t0 - rec.lat; rec.notes.push(n); }
+}
+function clickAt(t, accent) {
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = "sine"; o.frequency.value = accent ? 1760 : 1175; o.connect(g); g.connect(master);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(accent ? 0.5 : 0.32, t + 0.002); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
+  o.start(t); o.stop(t + 0.08);
+}
+function beatInfo() { const [n, d] = score.time.split("/").map(Number), compound = d === 8 && n % 3 === 0 && n > 3; return compound ? {count: n / 3, q: 1.5} : {count: n, q: 4 / d}; }
+function startRecord() {
+  if (rec) return;
+  if (playing) stopPlay();
+  initAudio(); actx.resume();
+  const pid = $("recPart").value, spq = 60 / score.tempo, bq = barQ(score), bi = beatInfo();
+  const from = Math.max(0, Math.min(score.nbars, ($("fromBar").value | 0) - 1));
+  const t0 = actx.currentTime + 0.2 + bq * spq; /* one bar of count-in first */
+  const gain = actx.createGain(); gain.connect(master); gain.connect(wet);
+  const ev = $("recAlong").checked ? buildEvents(score).filter(e => e.pid !== pid && e.t >= from * bq - 1e-6) : [];
+  rec = {pid, from, t0, spq, bq, gain, ev, i: 0, nextBeat: -bi.count, bi, notes: [], open: {}, lat: actx.outputLatency || actx.baseLatency || 0, last: -1};
+  const pump = () => {
+    const horizon = actx.currentTime + 0.4;
+    while (rec.t0 + rec.nextBeat * bi.q * spq < horizon) {
+      const k = rec.nextBeat, t = rec.t0 + k * bi.q * spq;
+      if (k < 0 || metOn) clickAt(t, ((k % bi.count) + bi.count) % bi.count === 0);
+      rec.nextBeat++;
+    }
+    const keep = playGain; playGain = gain;
+    while (rec.i < ev.length && rec.t0 + (ev[rec.i].t - from * bq) * spq < horizon) {
+      const e = ev[rec.i++], start = rec.t0 + (e.t - from * bq) * spq, dur = Math.max(0.05, e.d * spq);
+      if (e.kind === "piano") playPiano(e.m, start, dur, 0.18); else playVoice(e.m, start, dur, 0.06);
+    }
+    playGain = keep;
+    const q = (actx.currentTime - rec.t0) / spq;
+    if (q < 0) $("recInfo").textContent = "Count-in… " + Math.ceil(-q / bi.q);
+    else {
+      const b = from + Math.floor(q / bq);
+      if (b !== rec.last) { rec.last = b; $("recInfo").textContent = "● Recording bar " + (b + 1); hits.forEach(h => h.el && h.el.classList.toggle("playing", h.bar === b)); }
+    }
+  };
+  pump(); rec.timer = setInterval(pump, 80);
+  $("recBtn").classList.add("on");
+}
+function stopRecord() {
+  if (!rec) return;
+  const r = rec; rec = null; clearInterval(r.timer);
+  r.gain.gain.setTargetAtTime(0, actx.currentTime, 0.03); setTimeout(() => r.gain.disconnect(), 500);
+  const now = actx.currentTime - r.t0 - r.lat;
+  Object.values(r.open).forEach(n => { n.off = now; r.notes.push(n); });
+  $("recBtn").classList.remove("on"); hits.forEach(h => h.el && h.el.classList.remove("playing"));
+  const grid = +$("recQ").value;
+  const notes = r.notes.map(n => ({t: n.on / r.spq, d: Math.max(0.05, (n.off - n.on) / r.spq), m: n.m})).filter(n => n.t > -grid / 2).map(n => ({...n, t: Math.max(0, n.t)}));
+  if (!notes.length) { $("recInfo").textContent = "Nothing was recorded."; return; }
+  const tl = notesToTimeline(notes, grid).map(e => ({...e, t: e.t + r.from * r.bq}));
+  const bars = timelineToBars(tl, r.bq, r.from);
+  commit(() => {
+    while (score.nbars < bars.length) { score.parts.forEach(p => score.bars[p.id].push("")); score.nbars++; }
+    for (let b = r.from; b < bars.length; b++) score.bars[r.pid][b] = bars[b] || "";
+  });
+  const name = score.parts.find(p => p.id === r.pid).name;
+  $("recInfo").textContent = `Recorded ${notes.length} notes into ${name}, bars ${r.from + 1}–${bars.length}. Undo takes it back.`;
+}
+$("midiBtn").onclick = connectMidi;
+$("recBtn").onclick = () => rec ? stopRecord() : startRecord();
+$("recStop").onclick = () => { if (rec) stopRecord(); if (playing) stopPlay(); };
+$("recPlay").onclick = () => { if (rec) stopRecord(); if (!playing) startPlay(); };
+$("metBtn").onclick = () => { metOn = !metOn; $("metBtn").setAttribute("aria-pressed", String(metOn)); };
 
 /* ---------- exports ---------- */
 function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
@@ -1856,9 +1993,9 @@ function parseMidi(bytes) {
   }
   return {tempo: tempo || 120, time: ts && /^\d{1,2}\/(2|4|8|16)$/.test(ts) ? ts : "4/4", key: key || "C", groups: Object.values(groups).filter(g => g.notes.length)};
 }
-function notesToTimeline(notes) {
-  const qz = x => Math.round(x * 4) / 4, by = new Map();
-  notes.forEach(n => { const t = qz(n.t), e = Math.max(t + 0.25, qz(n.t + n.d)); const g = by.get(t) || {t, d: e - t, pitches: []}; g.d = Math.min(g.d, e - t); if (!g.pitches.includes(n.m)) g.pitches.push(n.m); by.set(t, g); });
+function notesToTimeline(notes, grid = 0.25) {
+  const qz = x => Math.round(x / grid) * grid, by = new Map();
+  notes.forEach(n => { const t = qz(n.t), e = Math.max(t + grid, qz(n.t + n.d)); const g = by.get(t) || {t, d: e - t, pitches: []}; g.d = Math.min(g.d, e - t); if (!g.pitches.includes(n.m)) g.pitches.push(n.m); by.set(t, g); });
   const evs = [...by.values()].sort((a, b) => a.t - b.t);
   evs.forEach((e, i) => { if (evs[i + 1]) e.d = Math.min(e.d, evs[i + 1].t - e.t); });
   return evs.filter(e => e.d > 0);
