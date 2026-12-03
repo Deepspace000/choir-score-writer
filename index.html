@@ -233,9 +233,9 @@ details.help ul { padding-left: 18px; margin: 6px 0 0 }
         </div>
         <div class="grp">
           <label class="lbl" for="recPart">Record into</label><select id="recPart" class="chip"></select>
-          <label class="lbl" for="recQ" style="margin-left:6px">Quantise</label>
-          <select id="recQ" class="chip" title="Changing this re-snaps the last take">
-            <option value="0">Off (as played)</option>
+          <button class="tb" type="button" id="qBtn" aria-pressed="true" style="margin-left:6px" title="Quantise: snap recorded notes neatly onto the grid. Off keeps your own timing. Switching it after a take re-snaps that take">▦ Quantise</button>
+          <label class="lbl" for="recQ">to</label>
+          <select id="recQ" class="chip" title="Grid length. Changing this re-snaps the last take">
             <option value="0.25" selected>Semiquavers</option>
             <option value="0.5">Quavers</option>
             <option value="0.75">Dotted quavers</option>
@@ -1711,7 +1711,9 @@ function stopRecord() {
   writeTake();
 }
 /* Off = as played, written to the nearest demisemiquaver (the finest the score shows) */
-function gridValue() { const g = +$("recQ").value; return g > 0 ? g : 0.125; }
+let qOn = true;
+function gridValue() { return qOn ? +$("recQ").value : 0.125; }
+function quantName() { return qOn ? $("recQ").selectedOptions[0].text.toLowerCase() : "off (as played)"; }
 function writeTake() {
   const T = lastTake, grid = gridValue();
   const tl = notesToTimeline(T.notes, grid).map(e => ({...e, t: e.t + T.from * T.bq}));
@@ -1722,18 +1724,21 @@ function writeTake() {
     for (let b = T.from; b < bars.length; b++) score.bars[T.pid][b] = bars[b] || "";
   });
   T.written = JSON.stringify(score.bars[T.pid]);
-  const name = score.parts.find(p => p.id === T.pid).name, how = $("recQ").selectedOptions[0].text.toLowerCase();
-  $("recInfo").textContent = `Recorded ${T.notes.length} notes into ${name}, bars ${T.from + 1}–${bars.length}, quantised: ${how}. Change Quantise to re-snap this take; Undo takes it back.`;
+  const name = score.parts.find(p => p.id === T.pid).name;
+  $("recInfo").textContent = `Recorded ${T.notes.length} notes into ${name}, bars ${T.from + 1}–${bars.length}, quantise: ${quantName()}. Switch Quantise or its length to re-snap this take; Undo takes it back.`;
 }
 let lastTake = null;
-$("recQ").addEventListener("change", () => {
+function resnap() {
   /* re-snap the last take, as long as that staff hasn't been edited since */
   if (lastTake && score.bars[lastTake.pid] && JSON.stringify(score.bars[lastTake.pid]) === lastTake.written) writeTake();
   else lastTake = null;
-});
+}
+function setQ(on) { qOn = on; $("qBtn").setAttribute("aria-pressed", String(on)); }
+$("qBtn").onclick = () => { setQ(!qOn); resnap(); };
+$("recQ").addEventListener("change", () => { setQ(true); resnap(); });
 $("quantSel").onclick = () => {
   const r = selRange(); if (!r) { $("recInfo").textContent = "Select the bars to quantise first (click a bar, Shift-click for more)."; return; }
-  const pid = $("recPart").value, bq = barQ(score), grid = gridValue();
+  const pid = $("recPart").value, bq = barQ(score), grid = +$("recQ").value;
   const notes = [];
   for (let b = r[0]; b <= r[1]; b++) parseBar(score.bars[pid][b]).items.forEach(it => { if (!it.rest) it.pitches.forEach(p => notes.push({t: b * bq + it.start, d: it.q, m: p.midi})); });
   if (!notes.length) { $("recInfo").textContent = "There are no notes in those bars of that staff."; return; }
