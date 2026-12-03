@@ -3,7 +3,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Tinos:ital,wght@0,400;0,700;1,400;1,700&display=swap">
 <style>
 /* Layout: score paper on the left, request panel on the right; stacked on phones with the request box first. */
 :root {
@@ -230,7 +230,8 @@ details.help ul { padding-left: 18px; margin: 6px 0 0 }
       <h2>Describe what you want</h2>
       <div class="log" id="log" aria-live="polite"></div>
       <form class="compose" id="form">
-        <textarea id="req" placeholder="e.g. Add a soprano melody in bars 3–6 on the words ‘Gloria in excelsis Deo’, then harmonise it for alto, tenor and bass."></textarea>
+        <button class="btn small" type="button" id="accOpen" style="justify-self:start">♫ Write an accompaniment for a melody…</button>
+        <textarea id="req"placeholder="e.g. Add a soprano melody in bars 3–6 on the words ‘Gloria in excelsis Deo’, then harmonise it for alto, tenor and bass."></textarea>
         <div class="examples" id="examples"></div>
         <div class="row">
           <label class="toggle"><input type="checkbox" id="askFirst" checked> Ask me questions first</label>
@@ -246,6 +247,33 @@ details.help ul { padding-left: 18px; margin: 6px 0 0 }
       </form>
     </aside>
   </main>
+</div>
+
+<div class="editor" id="accPanel" hidden role="dialog" aria-labelledby="acTitle">
+  <h3 id="acTitle">Write an accompaniment</h3>
+  <div class="erow"><label for="acMel">Melody in</label><select id="acMel"></select></div>
+  <div class="erow"><label for="acFor">Write</label><select id="acFor">
+    <option value="piano">A piano accompaniment</option>
+    <option value="choir">Choir harmony (the other voices)</option>
+    <option value="both">Choir harmony and piano</option>
+  </select></div>
+  <div class="erow"><label for="acStyle">Style</label><select id="acStyle">
+    <option>Gentle flowing quaver arpeggios</option>
+    <option>Hymn-like block chords</option>
+    <option>Sustained, simple chords (semibreves and minims)</option>
+    <option>Alberti bass, classical style</option>
+    <option>Waltz (bass note, then two chords)</option>
+    <option>Gospel / blues, with walking bass</option>
+    <option>Pop ballad: broken chords and a moving bass</option>
+    <option>Rhythmic and driving, repeated chords</option>
+  </select></div>
+  <div class="erow"><label for="acBars">Bars</label><select id="acBars"></select></div>
+  <div class="erow"><label for="acMore">Also</label><input id="acMore" placeholder="optional, e.g. add a 2-bar intro, end on a held chord"></div>
+  <div class="row">
+    <button class="btn primary" type="button" id="acGo">Write it</button>
+    <span class="grow"></span>
+    <button class="btn small" type="button" id="acClose">Cancel</button>
+  </div>
 </div>
 
 <div class="editor" id="stavesPanel" hidden role="dialog" aria-labelledby="spTitle">
@@ -303,6 +331,7 @@ details.help ul { padding-left: 18px; margin: 6px 0 0 }
 <script>
 "use strict";
 const VF = window.Vex && Vex.Flow;
+const SCORE_FONT = "Tinos, 'Times New Roman', Times, serif"; /* the usual engraving text face: Times, loaded as Tinos so every device matches */
 const $ = (id) => document.getElementById(id);
 
 /* ---------- constants ---------- */
@@ -425,7 +454,7 @@ function render() {
   const gaps = parts.map(p => p.kind === "voice" ? 104 : 84);
   const sysH = gaps.reduce((a, b) => a + b, 0) - gaps[gaps.length - 1] + 40;
   const systems = []; for (let b = 0; b < N; b += bpl) systems.push([b, Math.min(N, b + bpl)]);
-  const top = 74, between = 66;
+  const top = 92, between = 66;
   const H = top + systems.length * (sysH + between) + 10;
   const renderer = new VF.Renderer(sheet, VF.Renderer.Backends.SVG);
   renderer.resize(W, H);
@@ -433,9 +462,13 @@ function render() {
   const svg = sheet.querySelector("svg");
   svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Score: " + score.title);
   // title + tempo
-  ctx.save(); ctx.setFont("Georgia", narrow ? 18 : 22, "bold");
-  const tw = ctx.measureText(score.title).width; ctx.fillText(score.title, Math.max(0, (W - tw) / 2), 26); ctx.restore();
-  ctx.save(); ctx.setFont("Arial", 13, "bold"); ctx.fillText("♩ = " + score.tempo, labelFirst, 62); ctx.restore();
+  ctx.save(); ctx.setFont(SCORE_FONT, narrow ? 20 : 24, "bold");
+  const tw = ctx.measureText(score.title).width; ctx.fillText(score.title, Math.max(0, (W - tw) / 2), 28); ctx.restore();
+  ctx.save(); ctx.setFont(SCORE_FONT, 14, "bold"); ctx.fillText("♩ = " + score.tempo, labelFirst + 14, 68); ctx.restore();
+  const text = (s, x, y, size = 13, weight = "", style = "", align = "left") => {
+    ctx.save(); ctx.setFont(SCORE_FONT, size, weight, style);
+    const w = ctx.measureText(s).width; ctx.fillText(s, align === "center" ? x - w / 2 : align === "right" ? x - w : x, y); ctx.restore(); return w;
+  };
 
   const keyCount = Math.abs(FIFTHS[score.key] || 0);
   const pending = {}; // tie carry per part
@@ -445,6 +478,7 @@ function render() {
     const y0 = top + si * (sysH + between);
     const ys = []; let acc = y0; parts.forEach((p, i) => { ys.push(acc); acc += gaps[i]; });
     const labelW = si === 0 ? labelFirst : labelLater;
+    const low = parts.map((p, i) => ys[i] + 40), high = parts.map((p, i) => ys[i]), words = [], marks = [];
     const extra = 44 + keyCount * 10 + (b0 === 0 ? 26 : 0);
     const nb = b1 - b0, avail = W - labelW - 2;
     const base = (avail - extra) / (systems.length === 1 ? nb : bpl);
@@ -456,7 +490,6 @@ function render() {
         if (first) {
           if (p.clef === "treble8vb") st.addClef("treble", "default", "8vb"); else st.addClef(p.clef === "bass" ? "bass" : "treble");
           st.addKeySignature(score.key);
-          const lab = partLabel(p, si === 0); if (lab) st.setText(lab, VF.Modifier.Position.LEFT, {shift_x: 4});
         }
         if (b === 0) st.addTimeSignature(score.time);
         if (b === N - 1) st.setEndBarType(VF.Barline.type.END);
@@ -472,7 +505,14 @@ function render() {
         if (vi.length > 1) new VF.StaveConnector(staves[vi[0]], staves[vi[vi.length - 1]]).setType("bracket").setContext(ctx).draw();
         const pi = parts.map((p, i) => p.kind === "piano" ? i : -1).filter(i => i >= 0);
         if (pi.length === 2) new VF.StaveConnector(staves[pi[0]], staves[pi[1]]).setType("brace").setContext(ctx).draw();
-        if (b > 0) { ctx.save(); ctx.setFont("Arial", 11, ""); ctx.fillText(String(b + 1), x + 2, ys[0] - 14); ctx.restore(); }
+        if (b > 0) text(String(b + 1), x + 2, ys[0] - 14, 12, "", "italic");
+        /* part names, centred on their staff (piano name centred on its brace) */
+        parts.forEach((p, i) => {
+          const lab = partLabel(p, si === 0); if (!lab) return;
+          const pianoPair = p.kind === "piano" && pi.length === 2 && pi[0] === i;
+          const yMid = pianoPair ? (ys[pi[0]] + ys[pi[1]] + 40) / 2 : ys[i] + 20;
+          text(lab, x - (pianoPair ? 16 : 8), yMid + 5, si === 0 ? 14 : 13, "", "", "right");
+        });
       }
       const pi2 = parts.map((p, i) => p.kind === "piano" ? i : -1).filter(i => i >= 0);
       if (pi2.length === 2) new VF.StaveConnector(staves[pi2[0]], staves[pi2[1]]).setType("singleRight").setContext(ctx).draw();
@@ -494,8 +534,8 @@ function render() {
             const keys = it.rest ? [clef === "bass" ? "d/3" : "b/4"] : it.pitches.map(pt => vfKey(pt, shift));
             const n = new VF.StaveNote({clef, keys, duration: dur, dots: it.dots, auto_stem: true});
             if (it.dots) VF.Dot.buildAndAttach([n], {all: true});
-            if (it.lyric && p.kind === "voice") n.addModifier(new VF.Annotation(it.lyric).setFont("Instrument Sans", 12).setVerticalJustification(VF.Annotation.VerticalJustify.BOTTOM), 0);
-            it.marks.forEach(mk => n.addModifier(new VF.Annotation(mk).setFont("Georgia", 13, "bold", "italic").setVerticalJustification(p.kind === "voice" ? VF.Annotation.VerticalJustify.TOP : VF.Annotation.VerticalJustify.BOTTOM), 0));
+            /* an invisible copy of the syllable keeps room for it when notes are spaced; the visible words are drawn on one line later */
+            if (it.lyric && p.kind === "voice") n.addModifier(new VF.Annotation(it.lyric.replace(/-$/, "") + " ").setFont(SCORE_FONT, 13).setVerticalJustification(VF.Annotation.VerticalJustify.BOTTOM).setStyle({fillStyle: "rgba(0,0,0,0)", strokeStyle: "rgba(0,0,0,0)"}), 0);
             n.__it = it; n.__idx = idx; notes.push(n);
           });
         }
@@ -516,7 +556,11 @@ function render() {
         try { v.draw(ctx, staves[i]); extras[i].beams.forEach(bm => bm.setContext(ctx).draw()); extras[i].tuplets.forEach(t => t.setContext(ctx).draw()); }
         catch (e) { issues.push({bar: b, part: parts[i], msg: "could not be drawn"}); }
         extras[i].notes.forEach(n => {
+          try { const bb = n.getBoundingBox(); if (bb) { low[i] = Math.max(low[i], bb.getY() + bb.getH()); high[i] = Math.min(high[i], bb.getY()); } } catch (e) {}
           if (!n.__it) return;
+          const cx = n.getAbsoluteX() + 6;
+          if (n.__it.lyric && parts[i].kind === "voice") words.push({i, x: cx, s: n.__it.lyric});
+          n.__it.marks.forEach((mk, m) => marks.push({i, x: cx - 4, s: mk, m}));
           try { noteMap.push({pid: parts[i].id, kind: parts[i].kind, bar: b, idx: n.__idx, it: n.__it, isRest: n.__it.rest, x: n.getAbsoluteX() + 6, ys: n.__it.rest ? [] : n.getYs()}); } catch (e) {}
         });
         // ties
@@ -540,6 +584,25 @@ function render() {
       hits.push({bar: b, x: x, y: ys[0] - 22, w: w, h: ys[ys.length - 1] + 40 + 34 - (ys[0] - 22)});
       x += w;
     }
+    /* lyrics: one straight line under each staff, below its lowest note, with hyphens between syllables */
+    parts.forEach((p, i) => {
+      const line = words.filter(w => w.i === i); if (!line.length) return;
+      const y = Math.max(ys[i] + 40 + 24, low[i] + 17);
+      let prev = null;
+      line.forEach(w => {
+        const s = w.s.replace(/-$/, ""), wd = text(s, w.x, y, 14, "", "", "center"), left = w.x - wd / 2;
+        if (prev && prev.hy) text("-", (prev.right + left) / 2, y, 14, "", "", "center");
+        prev = {right: w.x + wd / 2, hy: /-$/.test(w.s)};
+      });
+      if (prev && prev.hy) text("-", prev.right + 8, y, 14, "", "", "center"); /* word carries on into the next line */
+    });
+    /* dynamics and expressions: one line above each voice, below the right hand of a piano */
+    parts.forEach((p, i) => {
+      const row = marks.filter(m => m.i === i); if (!row.length) return;
+      const y = p.kind === "voice" ? Math.min(ys[i] - 10, high[i] - 6) : Math.max(ys[i] + 40 + 20, low[i] + 16);
+      let lastRight = -1e9;
+      row.forEach(m => { const x0 = Math.max(m.x, lastRight + 6); lastRight = x0 + text(m.s, x0, y, 15, "bold", "italic"); });
+    });
   });
   // hit areas
   const badBars = new Set(issues.map(i => i.bar));
@@ -1168,6 +1231,12 @@ ${request}
 
 ${askRule}
 
+WRITING AN ACCOMPANIMENT FOR A MELODY (when asked)
+- Leave the melody exactly as it is. First work out the harmony it implies, phrase by phrase: mostly primary chords, a cadence at each phrase end (perfect at the end, imperfect or interrupted mid-way), a chord change at most every beat, usually every bar or half bar.
+- Piano: the left hand carries a real bass line (roots and inversions that move well, some passing notes); the right hand fills the harmony in the style asked for, mostly below the melody so it does not cover it, and does not just double the tune unless asked. Keep to the style and texture asked for throughout, varying it a little at phrase ends. Introduction or ending bars only if asked.
+- Choir harmony: the melody part keeps its notes and words; the other voices sing the same words in the same rhythm (homophonic) unless another texture is asked for, with good four-part voice leading.
+- Add any staves the accompaniment needs (for example a piano) to "parts".
+
 REPLY: one JSON object with only the keys you need:
 {
   "reply": "One to three plain sentences telling the director what you wrote or changed, naming bar numbers.",
@@ -1306,7 +1375,30 @@ $("form").addEventListener("submit", e => { e.preventDefault(); send($("req").va
 $("req").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send($("req").value); } });
 $("stop").onclick = () => ctl && ctl.abort();
 $("askFirst").addEventListener("change", save);
-$("fixIssues").onclick = () => send("These bars have problems; fix them so every bar adds up exactly and every token is valid, keeping the music as close as possible: " + issues.map(i => `bar ${i.bar + 1} ${i.part.name} (${i.msg})`).join("; "));
+/* accompaniment for a melody: builds a complete brief, so Claude writes it without asking */
+function hasNotes(pid) { return score.bars[pid].some(s => parseBar(s).items.some(i => !i.rest)); }
+$("accOpen").onclick = () => {
+  const mel = $("acMel"); mel.innerHTML = "";
+  score.parts.forEach(p => mel.add(new Option(p.name + (hasNotes(p.id) ? "" : " (empty)"), p.id)));
+  const withNotes = score.parts.filter(p => hasNotes(p.id));
+  mel.value = (withNotes.find(p => p.kind === "voice") || withNotes[0] || score.parts[0]).id;
+  const r = selRange(), bars = $("acBars"); bars.innerHTML = "";
+  bars.add(new Option(`The whole piece (bars 1–${score.nbars})`, "all"));
+  if (r) bars.add(new Option(r[0] === r[1] ? `Selected bar (${r[0] + 1})` : `Selected bars (${r[0] + 1}–${r[1] + 1})`, `${r[0] + 1}-${r[1] + 1}`));
+  if (r) bars.value = `${r[0] + 1}-${r[1] + 1}`;
+  $("accPanel").hidden = false; $("acGo").focus();
+};
+$("acClose").onclick = () => { $("accPanel").hidden = true; };
+$("acGo").onclick = () => {
+  const mp = score.parts.find(p => p.id === $("acMel").value);
+  if (!mp || !hasNotes(mp.id)) { flash("That staff has no melody yet"); return; }
+  const what = {piano: "a piano accompaniment (right and left hand)", choir: "harmony for the other choir voices", both: "harmony for the other choir voices and a piano accompaniment"}[$("acFor").value];
+  const bars = $("acBars").value === "all" ? `the whole piece (bars 1–${score.nbars})` : `bars ${$("acBars").value.replace("-", "–")}`;
+  const more = $("acMore").value.trim();
+  $("accPanel").hidden = true;
+  send(`Write ${what} for the melody in the ${mp.name} part (id ${mp.id}), over ${bars}. Style: ${$("acStyle").value}. Keep the melody exactly as it is.${more ? " Also: " + more : ""}`);
+};
+$("fixIssues").onclick =() => send("These bars have problems; fix them so every bar adds up exactly and every token is valid, keeping the music as close as possible: " + issues.map(i => `bar ${i.bar + 1} ${i.part.name} (${i.msg})`).join("; "));
 
 /* ---------- playback ---------- */
 let actx = null, master = null, wet = null, playGain = null, playing = null;

@@ -3,6 +3,8 @@
 A one-page app for writing choral music: SATB and piano. Type what you want in plain words, such as "8 bars of a choral intro, outlining a melody" or "16 bars of a blues piano part in F". Claude writes it into the score, and asks questions first when something is missing.
 
 - Score drawn with VexFlow, with lyrics, dynamics, ties, triplets and a tenor clef with the 8 below.
+- Write an accompaniment for a melody: pick the melody staff, piano or choir harmony, a style and the bars.
+- Lyrics on one straight line per staff with hyphens, in a Times-style text face (Tinos).
 - Drag notes to change them; note input mode (click on a staff, or type A–G).
 - Select bars, then copy, paste, insert, clear or delete them.
 - Playback with seven piano sounds and soft choir voices; mute parts to make rehearsal tracks.
