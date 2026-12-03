@@ -11,6 +11,7 @@
   --accent: #2A44A6; --accent-ink: #FFFFFF; --accent-soft: #DFE5F8; --warn: #B0222E; --warn-soft: #FBE3E5;
   --paper: #FDFDFB; --paper-edge: #D9DCE2; --play: rgba(42,68,166,.13); --pick: rgba(42,68,166,.08);
   --chat: #FBF1DC; --chat-head: #F3E0B7; --chat-line: #DFC48E; --chat-field: #FFFDF8; --chat-card: #FFFDF8; --chat-ink: #6B4E16;
+  --ask: #DDF3EA; --ask-line: #2F9A76; --ask-ink: #0F5A41;
   --f-display: "Bricolage Grotesque", "Instrument Sans", system-ui, sans-serif;
   --f-body: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --f-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
@@ -19,12 +20,12 @@
   --bg: #11151C; --surface: #19202A; --ink: #E5E9F0; --muted: #9AA4B4; --line: #2B3441;
   --accent: #93A6F2; --accent-ink: #0D1224; --accent-soft: #222C4A; --warn: #FF8590; --warn-soft: #3A1E23;
   --paper: #ECEBE6; --paper-edge: #3A4250; --play: rgba(42,68,166,.18); --pick: rgba(42,68,166,.1); 
-  --chat: #272114; --chat-head: #33291A; --chat-line: #5A4A2C; --chat-field: #1B1710; --chat-card: #2F2818; --chat-ink: #E5C98A; color-scheme: dark } }
+  --chat: #272114; --chat-head: #33291A; --chat-line: #5A4A2C; --chat-field: #1B1710; --chat-card: #2F2818; --chat-ink: #E5C98A; --ask: #14302A; --ask-line: #3FA383; --ask-ink: #8FE0C2; color-scheme: dark } }
 :root[data-theme="dark"] {
   --bg: #11151C; --surface: #19202A; --ink: #E5E9F0; --muted: #9AA4B4; --line: #2B3441;
   --accent: #93A6F2; --accent-ink: #0D1224; --accent-soft: #222C4A; --warn: #FF8590; --warn-soft: #3A1E23;
   --paper: #ECEBE6; --paper-edge: #3A4250; --play: rgba(42,68,166,.18); --pick: rgba(42,68,166,.1); 
-  --chat: #272114; --chat-head: #33291A; --chat-line: #5A4A2C; --chat-field: #1B1710; --chat-card: #2F2818; --chat-ink: #E5C98A; color-scheme: dark }
+  --chat: #272114; --chat-head: #33291A; --chat-line: #5A4A2C; --chat-field: #1B1710; --chat-card: #2F2818; --chat-ink: #E5C98A; --ask: #14302A; --ask-line: #3FA383; --ask-ink: #8FE0C2; color-scheme: dark }
 * { box-sizing: border-box }
 [hidden] { display: none !important }
 body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 14px; line-height: 1.45 }
@@ -134,13 +135,19 @@ button { cursor: pointer }
 .row .grow { flex: 1 }
 .toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer }
 .toggle input { accent-color: var(--accent); width: 15px; height: 15px }
-.qcard { display: grid; gap: 12px; margin-top: 10px; white-space: normal }
+.msg.asks { background: var(--ask); border: 1.5px solid var(--ask-line); border-left-width: 5px; color: var(--ink) }
+.msg.asks .tag { color: var(--ask-ink); font-weight: 700 }
+.msg.asks.open { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ask-line) 22%, transparent) }
+.msg.asks:not(.open) { opacity: .8 }
+.qcard { display: grid; gap: 12px; margin-top: 10px; white-space: normal; counter-reset: q }
+.qcard .q { counter-increment: q }
+.qcard .q > label::before { content: counter(q); display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 7px; border-radius: 50%; background: var(--ask-line); color: #fff; font-size: 11.5px; font-weight: 700; vertical-align: 1px }
 .qcard .q { display: grid; gap: 6px }
 .qcard label { font-weight: 600; color: var(--ink) }
-.qcard input { width: 100%; border: 1px solid var(--chat-line); border-radius: 6px; padding: 6px 8px; background: var(--chat-field) }
+.qcard input { width: 100%; border: 1.5px solid var(--ask-line); border-radius: 6px; padding: 6px 8px; background: var(--chat-field) }
 .choices { display: flex; flex-wrap: wrap; gap: 5px }
-.choices button { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 3px 10px; font-size: 12.5px }
-.choices button:hover { border-color: var(--accent) }
+.choices button { border: 1px solid var(--ask-line); background: var(--chat-field); color: var(--ink); border-radius: 999px; padding: 3px 10px; font-size: 12.5px }
+.choices button:hover { border-color: var(--ask-ink) }
 .choices button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink) }
 .qhint { font-size: 12px; color: var(--muted); flex: 1 1 140px }
 .status { font-size: 12.5px; color: var(--muted); min-height: 1.3em }
@@ -1406,10 +1413,11 @@ document.addEventListener("keydown", e => {
 function renderLog() {
   const el = $("log"); el.innerHTML = "";
   log.slice(-40).forEach(m => {
-    const d = document.createElement("div"); d.className = "msg " + (m.who === "you" ? "you" : m.who === "err" ? "err" : "claude");
-    if (m.example || m.who !== "you") { const t = document.createElement("span"); t.className = "tag"; t.textContent = m.example ? (m.who === "you" ? "Example request" : "Example result") : m.who === "err" ? "Not done" : "Claude"; d.appendChild(t); }
+    const open = !!(m.questions && awaiting() && thread.id === m.tid && thread.rounds.length - 1 === m.round);
+    const d = document.createElement("div"); d.className = "msg " + (m.who === "you" ? "you" : m.who === "err" ? "err" : "claude") + (m.questions ? " asks" + (open ? " open" : "") : "");
+    if (m.example || m.who !== "you") { const t = document.createElement("span"); t.className = "tag"; t.textContent = m.example ? (m.who === "you" ? "Example request" : "Example result") : m.who === "err" ? "Not done" : m.questions ? (open ? "Claude asks · answer below" : "Claude asked") : "Claude"; d.appendChild(t); }
     d.appendChild(document.createTextNode(m.text));
-    if (m.questions) d.appendChild(questionCard(m, !!(awaiting() && thread.id === m.tid && thread.rounds.length - 1 === m.round)));
+    if (m.questions) d.appendChild(questionCard(m, open));
     el.appendChild(d);
   });
   el.scrollTop = el.scrollHeight;
