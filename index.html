@@ -123,6 +123,9 @@ button { cursor: pointer }
 .compose textarea { width: 100%; min-height: 96px; resize: vertical; border: 1.5px solid var(--chat-line); border-radius: 8px; padding: 8px 10px; background: var(--chat-field); color: var(--ink); font-size: 14px }
 .compose textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent) }
 .typehere { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--chat-ink) }
+.swatches { display: flex; gap: 7px; flex-wrap: wrap }
+.sw { width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--surface); padding: 0; cursor: pointer }
+.sw[aria-pressed="true"] { outline: 2.5px solid var(--ink); outline-offset: 2px }
 .exhead { display: flex; align-items: center; justify-content: space-between; gap: 8px }
 .examples { display: flex; flex-wrap: wrap; gap: 5px }
 .examples button { border: 1px dashed var(--chat-line); background: transparent; border-radius: 999px; padding: 2px 9px; font-size: 12px; color: var(--muted) }
@@ -239,6 +242,7 @@ details.help ul { padding-left: 18px; margin: 6px 0 0 }
           <button class="tb" type="button" id="bClear" title="Empty the selected bars">Clear</button>
           <button class="tb" type="button" id="bDel" title="Delete the selected bars">Delete</button>
           <button class="tb" type="button" id="bAdd" title="Add an empty bar at the end">+ Bar at end</button>
+          <button class="tb" type="button" id="bLabel" title="Put a section label (Verse, Chorus, A…) with a colour on the first selected bar">🏷 Label…</button>
         </div>
         <div class="grp">
           <span class="lbl">Staves</span>
@@ -368,6 +372,20 @@ details.help ul { padding-left: 18px; margin: 6px 0 0 }
   </div>
 </div>
 
+<div class="editor" id="secPanel" hidden role="dialog" aria-labelledby="secTitle">
+  <h3 id="secTitle">Section label at bar <span id="secBarNo"></span></h3>
+  <div class="erow"><label for="secText">Label</label><input id="secText" list="secList" maxlength="40" placeholder="e.g. Chorus"></div>
+  <datalist id="secList"><option value="Intro"><option value="Verse 1"><option value="Verse 2"><option value="Verse 3"><option value="Pre-chorus"><option value="Chorus"><option value="Refrain"><option value="Bridge"><option value="Interlude"><option value="Solo"><option value="Coda"><option value="Ending"><option value="A"><option value="B"><option value="C"><option value="D"></datalist>
+  <div class="erow"><label>Colour</label><div class="swatches" id="secColors"></div></div>
+  <p class="hint" style="margin:0">A label starts a section. Its colour shades the bars up to the next label. You can also ask Claude, e.g. “label bar 9 Chorus in blue”.</p>
+  <div class="row">
+    <button class="btn primary" type="button" id="secSave">Save</button>
+    <button class="btn small" type="button" id="secRemove">Remove label</button>
+    <span class="grow"></span>
+    <button class="btn small" type="button" id="secClose">Cancel</button>
+  </div>
+</div>
+
 <div class="editor" id="audioPanel" hidden role="dialog" aria-labelledby="apTitle">
   <h3 id="apTitle">Turn a recording into notes</h3>
   <p class="hint" id="apInfo" style="margin:0"></p>
@@ -479,7 +497,25 @@ function normalise(s) {
   s.parts.forEach(p => { const a = s.bars[p.id] = (s.bars[p.id] || []).map(x => typeof x === "string" ? x : Array.isArray(x) ? x.join(" ") : ""); n = Math.max(n, a.length); });
   s.parts.forEach(p => { const a = s.bars[p.id]; while (a.length < n) a.push(""); a.length = n; });
   Object.keys(s.bars).forEach(k => { if (!s.parts.find(p => p.id === k)) delete s.bars[k]; });
-  s.nbars = n; return s;
+  s.nbars = n;
+  const sec = {}; if (s.sections && typeof s.sections === "object") Object.entries(s.sections).forEach(([k, v]) => { const b = parseInt(k, 10); if (b >= 0 && b < n && v && String(v.text || "").trim()) sec[b] = {text: String(v.text).trim().slice(0, 40), color: v.color in SEC_COLORS ? v.color : "ink"}; });
+  s.sections = sec; return s;
+}
+/* section labels: bar index -> {text, color}; colours shade the bars up to the next label */
+const SEC_COLORS = {ink: ["Black", "#2B2F36"], red: ["Red", "#C0392B"], orange: ["Orange", "#D35400"], gold: ["Gold", "#A67C00"], green: ["Green", "#2E8B57"], teal: ["Teal", "#0E8A8F"], blue: ["Blue", "#2A5CC4"], purple: ["Purple", "#7D3CB5"], pink: ["Pink", "#C2407E"]};
+const SEC_CYCLE = ["blue", "green", "orange", "purple", "teal", "red", "gold", "pink"];
+function nearestColor(hex) {
+  const h = String(hex || "").replace("#", ""); if (!/^[0-9a-f]{6}/i.test(h)) return null;
+  const rgb = x => [0, 2, 4].map(i => parseInt(x.slice(i, i + 2), 16)), a = rgb(h);
+  let best = "ink", bd = 1e9; Object.entries(SEC_COLORS).forEach(([k, [, c]]) => { const b = rgb(c.slice(1)), d = a.reduce((t, v, i) => t + (v - b[i]) ** 2, 0); if (d < bd) { bd = d; best = k; } }); return best;
+}
+function sectionAt(b) { let s = null, k = -1; Object.keys(score.sections || {}).forEach(x => { const i = +x; if (i <= b && i > k) { k = i; s = score.sections[x]; } }); return s; }
+/* keep labels on their music when bars are inserted (delta > 0) or deleted (delta < 0) at index at */
+function shiftSections(at, delta) {
+  const out = {};
+  Object.entries(score.sections || {}).forEach(([k, v]) => { const b = +k;
+    if (b < at) out[b] = v; else if (delta > 0) out[b + delta] = v; else if (b >= at - delta) out[b + delta] = v; });
+  score.sections = out;
 }
 
 /* ---------- token parser ---------- */
@@ -515,7 +551,7 @@ function fmtBeats(q) { const w = Math.floor(q + 1e-6), f = q - w; const frac = M
 
 /* ---------- rendering ---------- */
 const sheet = $("sheet");
-let hits = [], noteMap = [], staffBoxes = [];
+let hits = [], noteMap = [], staffBoxes = [], secHits = [];
 function partLabel(p, first) {
   if (p.kind === "piano") { const pianos = score.parts.filter(x => x.kind === "piano"); if (pianos.length === 2) return pianos[0] === p ? (first ? "Piano" : "Pno.") : ""; }
   return first ? p.name : (SHORT[p.id] || p.name.slice(0, 4) + ".");
@@ -542,7 +578,8 @@ function render() {
   // title + tempo
   ctx.save(); ctx.setFont(SCORE_FONT, narrow ? 20 : 24, "bold");
   const tw = ctx.measureText(score.title).width; ctx.fillText(score.title, Math.max(0, (W - tw) / 2), 28); ctx.restore();
-  ctx.save(); ctx.setFont(SCORE_FONT, 14, "bold"); ctx.fillText("♩ = " + score.tempo, labelFirst + 14, 68); ctx.restore();
+  ctx.save(); ctx.setFont(SCORE_FONT, 14, "bold"); ctx.fillText("♩ = " + score.tempo, labelFirst + 14, 68); const tempoW = ctx.measureText("♩ = " + score.tempo).width; ctx.restore();
+  const secLabels = []; secHits = [];
   const text = (s, x, y, size = 13, weight = "", style = "", align = "left") => {
     ctx.save(); ctx.setFont(SCORE_FONT, size, weight, style);
     const w = ctx.measureText(s).width; ctx.fillText(s, align === "center" ? x - w / 2 : align === "right" ? x - w : x, y); ctx.restore(); return w;
@@ -573,6 +610,10 @@ function render() {
         if (b === N - 1) st.setEndBarType(VF.Barline.type.END);
         st.setContext(ctx); return st;
       });
+      /* section shading behind the staves, and the label above the bar */
+      const sec = sectionAt(b);
+      if (sec && sec.color !== "ink") { const r = document.createElementNS("http://www.w3.org/2000/svg", "rect"); r.setAttribute("x", x); r.setAttribute("y", ys[0] - 8); r.setAttribute("width", w); r.setAttribute("height", ys[ys.length - 1] + 48 - (ys[0] - 8)); r.setAttribute("fill", SEC_COLORS[sec.color][1]); r.setAttribute("fill-opacity", "0.09"); svg.insertBefore(r, svg.firstChild); }
+      if (score.sections && score.sections[b]) secLabels.push({b, x: x + (b === 0 ? tempoW + 30 : first ? 24 : 4), y: ys[0] - 42, s: score.sections[b]});
       const nsx = Math.max(...staves.map(s => s.getNoteStartX()));
       staves.forEach(s => s.setNoteStartX(nsx));
       staves.forEach(s => s.draw());
@@ -711,6 +752,17 @@ function render() {
       sheet.appendChild(d);
     } else selNote = null;
   }
+  /* section labels: a coloured box with the name, drawn last so it sits on top */
+  const NS = "http://www.w3.org/2000/svg";
+  secLabels.forEach(L => {
+    const col = SEC_COLORS[L.s.color][1], t = document.createElementNS(NS, "text");
+    t.setAttribute("x", L.x + 7); t.setAttribute("y", L.y + 14); t.setAttribute("fill", col);
+    t.setAttribute("font-family", SCORE_FONT); t.setAttribute("font-size", "14"); t.setAttribute("font-weight", "bold"); t.textContent = L.s.text;
+    svg.appendChild(t); const w = Math.max(14, t.getBBox().width) + 14;
+    const r = document.createElementNS(NS, "rect");
+    Object.entries({x: L.x, y: L.y, width: w, height: 20, rx: 4, fill: col, "fill-opacity": "0.12", stroke: col, "stroke-width": "1.5"}).forEach(([k, v]) => r.setAttribute(k, v));
+    svg.insertBefore(r, t); secHits.push({bar: L.b, x: L.x, y: L.y, w, h: 20});
+  });
   /* notes picked with the drag box */
   selNotes = selNotes.filter(s => {
     const n = noteMap.find(m => m.pid === s.pid && m.bar === s.bar && m.idx === s.idx); if (!n) return false;
@@ -943,7 +995,10 @@ function clearGhost() { [ghost, ghostLbl, swapBox].forEach(el => el && el.remove
 sheet.addEventListener("touchstart", e => { const t = e.touches[0]; if (!t) return; const p = localPt(t); if (noteAt(p) || (inputMode && staffAt(p))) e.preventDefault(); }, {passive: false});
 sheet.addEventListener("pointerdown", e => {
   if (e.button > 0) return;
-  const p = localPt(e), hit = noteAt(p);
+  const p = localPt(e);
+  const lab = !inputMode && secHits.find(h => p.x >= h.x && p.x <= h.x + h.w && p.y >= h.y && p.y <= h.y + h.h);
+  if (lab) { e.preventDefault(); sel = {a: lab.bar, b: lab.bar}; selNote = null; selNotes = []; render(); openSection(lab.bar); return; }
+  const hit = noteAt(p);
   if (hit) { drag = {hit, p0: p, moved: false, dia: 0, swap: null, lastMidi: hit.n.isRest ? null : hit.n.it.pitches[hit.k].midi}; sheet.setPointerCapture(e.pointerId); e.preventDefault(); return; }
   const box = staffAt(p);
   if (inputMode && box) { e.preventDefault(); placeAt(box, p); return; }
@@ -1206,11 +1261,11 @@ function setDurSelected() {
 }
 
 /* bar operations */
-function insertBars() { const r = selRange(); if (!r) return; const n = r[1] - r[0] + 1; commit(() => { score.parts.forEach(p => score.bars[p.id].splice(r[0], 0, ...blankBars(n))); score.nbars += n; }); }
+function insertBars() { const r = selRange(); if (!r) return; const n = r[1] - r[0] + 1; commit(() => { score.parts.forEach(p => score.bars[p.id].splice(r[0], 0, ...blankBars(n))); score.nbars += n; shiftSections(r[0], n); }); }
 function deleteBars() {
   const r = selRange(); if (!r) return; const n = r[1] - r[0] + 1;
-  if (n >= score.nbars) { commit(() => { score.parts.forEach(p => score.bars[p.id] = blankBars(1)); score.nbars = 1; }); sel = {a: 0, b: 0}; render(); return; }
-  commit(() => { score.parts.forEach(p => score.bars[p.id].splice(r[0], n)); score.nbars -= n; });
+  if (n >= score.nbars) { commit(() => { score.parts.forEach(p => score.bars[p.id] = blankBars(1)); score.nbars = 1; score.sections = {}; }); sel = {a: 0, b: 0}; render(); return; }
+  commit(() => { score.parts.forEach(p => score.bars[p.id].splice(r[0], n)); score.nbars -= n; shiftSections(r[0], -n); });
   sel = null; selNote = null; if (!$("editor").hidden) $("edClose").click(); render();
 }
 function clearBars() { const r = selRange(); if (!r) return; commit(() => score.parts.forEach(p => { for (let b = r[0]; b <= r[1]; b++) score.bars[p.id][b] = ""; })); }
@@ -1233,7 +1288,7 @@ function flash(t) { const s = $("selInfo"); s.textContent = t; setTimeout(update
 function updateTools() {
   const r = selRange();
   $("selInfo").textContent = selNotes.length ? `${selNotes.length} note${selNotes.length > 1 ? "s" : ""} boxed · Delete removes` : r ? (r[0] === r[1] ? `Bar ${r[0] + 1}` : `Bars ${r[0] + 1}–${r[1] + 1}`) : "None selected";
-  ["bEdit", "bCopy", "bIns", "bClear", "bDel"].forEach(id => $(id).disabled = !r);
+  ["bEdit", "bCopy", "bIns", "bClear", "bDel", "bLabel"].forEach(id => $(id).disabled = !r);
   $("bPaste").disabled = !(r && clip);
   $("bPaste").title = clip ? `Paste ${clip.count === 1 ? "1 bar" : clip.count + " bars"} at the first selected bar (Ctrl+V)` : "Copy some bars first";
   const it = selItem(), noteOk = !!(it && !it.rest);
@@ -1257,6 +1312,28 @@ $("tTie").onclick = toggleTie; $("tDelNote").onclick = noteToRest;
 $("bEdit").onclick = () => { const r = selRange(); if (r) openEditor(r[0]); };
 $("bCopy").onclick = copyBars; $("bPaste").onclick = pasteBars; $("bIns").onclick = insertBars;
 $("bClear").onclick = clearBars; $("bDel").onclick = deleteBars;
+/* section label panel */
+let secBar = null, secColor = "blue";
+function drawSwatches() {
+  const box = $("secColors"); box.innerHTML = "";
+  Object.entries(SEC_COLORS).forEach(([k, [name, c]]) => { const b = document.createElement("button"); b.type = "button"; b.className = "sw"; b.style.background = c; b.title = name; b.setAttribute("aria-label", name); b.setAttribute("aria-pressed", String(k === secColor)); b.onclick = () => { secColor = k; drawSwatches(); }; box.appendChild(b); });
+}
+function openSection(b) {
+  secBar = b; const cur = (score.sections || {})[b];
+  /* a new label takes the next colour along, so sections change colour */
+  const used = Object.values(score.sections || {}).map(v => v.color);
+  secColor = cur ? cur.color : (SEC_CYCLE.find(c => !used.includes(c)) || "blue");
+  $("secBarNo").textContent = b + 1; $("secText").value = cur ? cur.text : ""; $("secRemove").hidden = !cur;
+  drawSwatches(); $("secPanel").hidden = false; $("secText").focus();
+}
+$("bLabel").onclick = () => { const r = selRange(); if (r) openSection(r[0]); };
+$("secClose").onclick = () => { $("secPanel").hidden = true; };
+$("secSave").onclick = () => {
+  const t = $("secText").value.trim(); if (!t) { $("secText").focus(); return; }
+  commit(() => { score.sections = {...(score.sections || {}), [secBar]: {text: t.slice(0, 40), color: secColor}}; }); $("secPanel").hidden = true; render();
+};
+$("secText").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("secSave").click(); } });
+$("secRemove").onclick = () => { commit(() => { const o = {...score.sections}; delete o[secBar]; score.sections = o; }); $("secPanel").hidden = true; render(); };
 $("bAdd").onclick = () => commit(() => { score.parts.forEach(p => score.bars[p.id].push("")); score.nbars++; });
 
 /* ---------- staves panel: add, remove, rename, reorder ---------- */
@@ -1483,7 +1560,8 @@ connState();
 
 function compactScore() {
   return JSON.stringify({meta: {title: score.title, tempo: score.tempo, time: score.time, key: score.key},
-    parts: score.parts, bars: score.bars, bar_count: score.nbars});
+    parts: score.parts, bars: score.bars, bar_count: score.nbars,
+    sections: Object.fromEntries(Object.entries(score.sections || {}).map(([k, v]) => [String(+k + 1), v]))});
 }
 function qaText(t) {
   return t.rounds.filter(r => r.answers).map(r =>
@@ -1533,12 +1611,14 @@ REPLY: one JSON object with only the keys you need:
   "parts": [{"id": "S", "name": "Soprano", "clef": "treble", "kind": "voice"}],
   "remove": {"from": 3, "count": 2},
   "insert": {"at": 3, "count": 2},
-  "bars": {"S": {"3": "C5/q D5/q E5/h"}, "PR": {"3": "…"}}
+  "bars": {"S": {"3": "C5/q D5/q E5/h"}, "PR": {"3": "…"}},
+  "sections": {"9": {"text": "Chorus", "color": "blue"}}
 }
 - "meta": only the fields that change. key is one of: C G D A E B F# F Bb Eb Ab Db Gb Am Em Bm F#m C#m Dm Gm Cm Fm Bbm. time is like "3/4" or "6/8".
 - "parts": the FULL new list in score order, only when parts are added, removed, renamed or reordered. Keep existing ids for existing parts. Staves the director asks for can be anything: divided voices (S1, S2), a descant or solo line, an instrument (flute, violin, cello, trumpet: kind "voice", the right clef, name it after the instrument), or a piano. Leave out a part to remove its staff; its music goes with it. Fill new staves with music if the request asks for it, otherwise leave their bars empty.
 - "remove" happens first, then "insert" (empty bars before bar "at"), then "bars".
 - "bars": bar numbers counted after remove/insert. Give each changed bar's whole content. Writing past the last bar adds bars; other parts get rests there.
+- "sections": section labels (rehearsal marks such as Intro, Verse 1, Chorus, Bridge, A, B) keyed by the bar number where the section starts, counted after remove/insert. color is one of ink red orange gold green teal blue purple pink; the colour also shades that section's bars, so give neighbouring sections different colours unless asked otherwise. Send only labels that change; {"9": null} removes one. When you write a new piece with clear sections (verse/chorus, intro/coda), label them.
 - "questions": only when you are asking instead of writing; then send no other changes.
 - If the request is only a question about music, answer in "reply" and change nothing.
 - A request for a piano-only piece (e.g. a blues piano part) goes in the piano parts; leave the voice parts as rests unless asked to remove them.`;
@@ -1560,11 +1640,11 @@ const ERR = {
 };
 function applyReply(r) {
   if (!r || typeof r !== "object" || Array.isArray(r)) throw new Error("bad");
-  const hasChange = r.meta || r.parts || r.remove || r.insert || (r.bars && Object.keys(r.bars).length);
+  const hasChange = r.meta || r.parts || r.remove || r.insert || (r.bars && Object.keys(r.bars).length) || (r.sections && typeof r.sections === "object");
   if (!hasChange) return;
   commit(() => {
-    if (r.remove && +r.remove.count > 0) { const f = Math.max(1, +r.remove.from | 0) - 1, c = +r.remove.count | 0; score.parts.forEach(p => score.bars[p.id].splice(f, c)); score.nbars = Math.max(1, score.nbars - c); }
-    if (r.insert && +r.insert.count > 0) { const a = Math.max(1, +r.insert.at | 0) - 1, c = Math.min(64, +r.insert.count | 0); score.parts.forEach(p => score.bars[p.id].splice(a, 0, ...blankBars(c))); score.nbars += c; }
+    if (r.remove && +r.remove.count > 0) { const f = Math.max(1, +r.remove.from | 0) - 1, c = +r.remove.count | 0; score.parts.forEach(p => score.bars[p.id].splice(f, c)); score.nbars = Math.max(1, score.nbars - c); shiftSections(f, -c); }
+    if (r.insert && +r.insert.count > 0) { const a = Math.max(1, +r.insert.at | 0) - 1, c = Math.min(64, +r.insert.count | 0); score.parts.forEach(p => score.bars[p.id].splice(a, 0, ...blankBars(c))); score.nbars += c; shiftSections(a, c); }
     if (r.meta && typeof r.meta === "object") {
       if (r.meta.title) score.title = String(r.meta.title);
       if (r.meta.tempo) score.tempo = +r.meta.tempo;
@@ -1586,6 +1666,13 @@ function applyReply(r) {
           score.bars[pid][bi] = Array.isArray(v) ? v.join(" ") : String(v ?? "");
         }
       }
+    }
+    if (r.sections && typeof r.sections === "object" && !Array.isArray(r.sections)) {
+      const o = {...(score.sections || {})};
+      Object.entries(r.sections).forEach(([k, v]) => { const b = (parseInt(k, 10) || 0) - 1; if (b < 0 || b >= score.nbars) return;
+        if (!v || !String(v.text || v).trim()) delete o[b];
+        else o[b] = {text: String(typeof v === "string" ? v : v.text).trim().slice(0, 40), color: (v && v.color in SEC_COLORS) ? v.color : (o[b] ? o[b].color : "blue")}; });
+      score.sections = o;
     }
   });
 }
@@ -2094,6 +2181,8 @@ function musicXML(s) {
     const state = g.staves.map(() => ({tie: {}, cont: false}));
     for (let b = 0; b < s.nbars; b++) {
       xml += `<measure number="${b + 1}">`;
+      const secMark = gi === 0 && s.sections && s.sections[b] ? `<direction placement="above"><direction-type><rehearsal enclosure="rectangle" color="${SEC_COLORS[s.sections[b].color][1]}">${esc(s.sections[b].text)}</rehearsal></direction-type></direction>` : "";
+      if (b > 0) xml += secMark;
       if (b === 0) {
         xml += `<attributes><divisions>${DIV}</divisions><key><fifths>${fifths}</fifths><mode>${minor ? "minor" : "major"}</mode></key><time><beats>${tn}</beats><beat-type>${td}</beat-type></time>`;
         if (g.staves.length > 1) xml += `<staves>${g.staves.length}</staves>`;
@@ -2102,6 +2191,7 @@ function musicXML(s) {
           xml += p.clef === "bass" ? `<clef${num}><sign>F</sign><line>4</line></clef>` : p.clef === "treble8vb" ? `<clef${num}><sign>G</sign><line>2</line><clef-octave-change>-1</clef-octave-change></clef>` : `<clef${num}><sign>G</sign><line>2</line></clef>`;
         });
         xml += `</attributes>`;
+        xml += secMark;
         if (gi === 0) xml += `<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${s.tempo}</per-minute></metronome></direction-type><sound tempo="${s.tempo}"/></direction>`;
       }
       g.staves.forEach((p, si) => {
@@ -2151,7 +2241,8 @@ function midiFile(s) {
   const tracks = [];
   const us = Math.round(60000000 / s.tempo), [tn, td] = s.time.split("/").map(Number);
   const nm = str(s.title);
-  tracks.push(track([{t: 0, o: 0, b: [0xFF, 0x03, ...vlq(nm.length), ...nm]}, {t: 0, o: 0, b: [0xFF, 0x51, 3, us >> 16 & 255, us >> 8 & 255, us & 255]}, {t: 0, o: 0, b: [0xFF, 0x58, 4, tn, Math.log2(td), 24, 8]}]));
+  const marks = Object.entries(s.sections || {}).map(([k, v]) => { const m = str(v.text); return {t: Math.round(+k * barQ(s) * PPQ), o: 1, b: [0xFF, 0x06, ...vlq(m.length), ...m]}; });
+  tracks.push(track([{t: 0, o: 0, b: [0xFF, 0x03, ...vlq(nm.length), ...nm]}, {t: 0, o: 0, b: [0xFF, 0x51, 3, us >> 16 & 255, us >> 8 & 255, us & 255]}, {t: 0, o: 0, b: [0xFF, 0x58, 4, tn, Math.log2(td), 24, 8]}, ...marks]));
   const all = buildEventsAll(s);
   s.parts.forEach((p, i) => {
     let ch = i % 15; if (ch >= 9) ch++;
@@ -2273,7 +2364,8 @@ function importMusicXML(text) {
   const bt = doc.querySelector("time beats"), bty = doc.querySelector("time beat-type"); if (bt && bty) s.time = bt.textContent.trim() + "/" + bty.textContent.trim();
   const names = {}; doc.querySelectorAll("score-part").forEach(sp => names[sp.id] = sp.querySelector("part-name")?.textContent?.trim() || sp.id);
   const used = new Set(), TYPE = {whole: "w", half: "h", quarter: "q", eighth: "8", "16th": "16", "32nd": "32"};
-  doc.querySelectorAll("part").forEach(partEl => {
+  const secs = {}; let secN = 0;
+  doc.querySelectorAll("part").forEach((partEl, partIdx) => {
     const pname0 = names[partEl.id] || "Part";
     let div = 1, staves = 1; const clefs = {}, staffItems = {}, voiceOf = {}, marks = {};
     const measures = [...partEl.querySelectorAll(":scope > measure")];
@@ -2284,6 +2376,8 @@ function importMusicXML(text) {
           const st = el.querySelector("staves"); if (st) staves = +st.textContent;
           el.querySelectorAll("clef").forEach(c => { const n = +(c.getAttribute("number") || 1), sign = c.querySelector("sign")?.textContent, oc = +(c.querySelector("clef-octave-change")?.textContent || 0); clefs[n] = sign === "F" ? "bass" : oc === -1 ? "treble8vb" : "treble"; });
         } else if (el.tagName === "direction") {
+          const reh = el.querySelector("rehearsal");
+          if (reh && partIdx === 0 && reh.textContent.trim() && !secs[mi]) { secs[mi] = {text: reh.textContent.trim().slice(0, 40), color: nearestColor(reh.getAttribute("color")) || SEC_CYCLE[secN % SEC_CYCLE.length]}; secN++; return; }
           const n = +(el.querySelector("staff")?.textContent || 1), dyn = el.querySelector("dynamics > *"), w = el.querySelector("words");
           const mk = dyn ? dyn.tagName : w ? w.textContent.trim().replace(/\s+/g, "_") : ""; if (mk) (marks[n] ||= []).push(mk);
         } else if (el.tagName === "note") {
@@ -2315,6 +2409,7 @@ function importMusicXML(text) {
     }
     s.nbars = Math.max(s.nbars, measures.length);
   });
+  s.sections = secs;
   return s;
 }
 function parseMidi(bytes) {
@@ -2322,7 +2417,7 @@ function parseMidi(bytes) {
   const str = (o, n) => String.fromCharCode(...bytes.subarray(o, o + n));
   if (str(0, 4) !== "MThd") throw new Error("This isn't a MIDI file.");
   const fmt = dv.getUint16(8), ntr = dv.getUint16(10), divw = dv.getUint16(12), ppq = divw & 0x8000 ? 480 : divw;
-  let p = 8 + dv.getUint32(4), tempo = null, ts = null, key = null; const groups = {}, lyrics = {};
+  let p = 8 + dv.getUint32(4), tempo = null, ts = null, key = null; const groups = {}, lyrics = {}, markers = [];
   for (let tr = 0; tr < ntr && p < bytes.length; tr++) {
     if (str(p, 4) !== "MTrk") break;
     const len = dv.getUint32(p + 4), end = p + 8 + len; let i = p + 8, tick = 0, run = 0, tname = "";
@@ -2336,6 +2431,7 @@ function parseMidi(bytes) {
         else if (ty === 0x58 && !ts) ts = d[0] + "/" + Math.pow(2, d[1]);
         else if (ty === 0x59 && !key) key = keyName((d[0] << 24) >> 24, d[1] === 1);
         else if (ty === 0x03 && !tname) tname = new TextDecoder().decode(d).trim();
+        else if (ty === 0x06) { const w = new TextDecoder().decode(d).trim(); if (w) markers.push({t: tick / ppq, w}); }
         else if (ty === 0x05) { const w = new TextDecoder().decode(d).replace(/[\r\n\/\\]/g, "").trim(); if (w) (lyrics[tr] ||= []).push({t: tick / ppq, w}); }
         continue; }
       if (st === 0xF0 || st === 0xF7) { i += vlq(); continue; }
@@ -2354,7 +2450,7 @@ function parseMidi(bytes) {
   /* lyrics belong to the track they're in (format 0: the first part with notes) */
   const withNotes = Object.values(groups).filter(g => g.notes.length);
   Object.entries(lyrics).forEach(([tr, ls]) => { const g = withNotes.find(g => fmt !== 0 ? g.tr === +tr : true); if (g) g.lyrics = (g.lyrics || []).concat(ls); });
-  return {tempo: tempo || 120, time: ts && /^\d{1,2}\/(2|4|8|16)$/.test(ts) ? ts : "4/4", key, groups: withNotes};
+  return {tempo: tempo || 120, time: ts && /^\d{1,2}\/(2|4|8|16)$/.test(ts) ? ts : "4/4", key, groups: withNotes, markers};
 }
 function notesToTimeline(notes, grid = 0.25, merge = false) {
   const qz = x => Math.round(x / grid) * grid;
@@ -2435,6 +2531,7 @@ function importMidi(bytes, title) {
       });
     });
   } finally { spellKey = null; }
+  s.sections = {}; mid.markers.forEach(m => { const b = Math.round(m.t / bq); if (b < 999 && !s.sections[b]) { s.sections[b] = {text: m.w.slice(0, 40), color: SEC_CYCLE[Object.keys(s.sections).length % SEC_CYCLE.length]}; s.nbars = Math.max(s.nbars, b + 1); } });
   s.parts.forEach(p => { while (s.bars[p.id].length < s.nbars) s.bars[p.id].push(""); });
   s.parts.sort((a, b) => (a.kind === "piano") - (b.kind === "piano"));
   if (!s.parts.length) throw new Error("No notes were found in that MIDI file.");
