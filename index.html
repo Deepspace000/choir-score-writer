@@ -123,6 +123,7 @@ button { cursor: pointer }
 .compose textarea { width: 100%; min-height: 96px; resize: vertical; border: 1.5px solid var(--chat-line); border-radius: 8px; padding: 8px 10px; background: var(--chat-field); color: var(--ink); font-size: 14px }
 .compose textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent) }
 .typehere { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--chat-ink) }
+.exhead { display: flex; align-items: center; justify-content: space-between; gap: 8px }
 .examples { display: flex; flex-wrap: wrap; gap: 5px }
 .examples button { border: 1px dashed var(--chat-line); background: transparent; border-radius: 999px; padding: 2px 9px; font-size: 12px; color: var(--muted) }
 .examples button:hover { color: var(--ink); border-color: var(--accent) }
@@ -284,6 +285,7 @@ details.help ul { padding-left: 18px; margin: 6px 0 0 }
         <button class="btn small" type="button" id="accOpen" style="justify-self:start">♫ Write an accompaniment for a melody…</button>
         <label class="typehere" for="req">Type your request here</label>
         <textarea id="req" placeholder="e.g. Add a soprano melody in bars 3–6 on the words ‘Gloria in excelsis Deo’, then harmonise it for alto, tenor and bass."></textarea>
+        <div class="exhead"><span class="typehere">Ideas to try</span><button class="btn small" type="button" id="exRandom" title="New ideas that suit this score's parts, key, time and speed">🎲 Random</button></div>
         <div class="examples" id="examples"></div>
         <div class="row">
           <label class="toggle"><input type="checkbox" id="askFirst" checked> Ask me questions first</label>
@@ -1335,7 +1337,67 @@ function renderLog() {
   });
   el.scrollTop = el.scrollHeight;
 }
-EXAMPLES.forEach(x => { const b = document.createElement("button"); b.type = "button"; b.textContent = x; b.onclick = () => { $("req").value = x; $("req").focus(); }; $("examples").appendChild(b); });
+/* ---------- idea prompts, written to suit the score as it stands ---------- */
+const WORDS = ["Gloria in excelsis Deo", "Alleluia", "Kyrie eleison", "Dona nobis pacem", "Ubi caritas et amor", "Jubilate Deo", "Sanctus, sanctus, sanctus", "Ave verum corpus", "O magnum mysterium", "Amazing grace, how sweet the sound", "The Lord's my shepherd, I'll not want", "Be still my soul", "Lux aeterna", "Hodie Christus natus est"];
+const MAJ_K = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"], MIN_K = ["Cm", "C#m", "Dm", "Ebm", "Em", "Fm", "F#m", "Gm", "G#m", "Am", "Bbm", "Bm"];
+const pick = a => a[Math.floor(Math.random() * a.length)];
+function keyWords(k) { const m = k.endsWith("m"), r = (m ? k.slice(0, -1) : k).replace("#", "♯").replace(/^([A-G])b/, "$1♭"); return r + (m ? " minor" : " major"); }
+function keyShift(k, semis) { const m = k.endsWith("m"), L = m ? MIN_K : MAJ_K; let i = L.indexOf(k); if (i < 0) i = (m ? MIN_K : MAJ_K).findIndex(x => FIFTHS[x] === FIFTHS[k]); return L[((i < 0 ? 0 : i) + semis + 12) % 12]; }
+function relKey(k) { return k.endsWith("m") ? MAJ_K[(Math.max(0, MIN_K.indexOf(keyShift(k, 0))) + 3) % 12] : MIN_K[(Math.max(0, MAJ_K.indexOf(keyShift(k, 0))) + 9) % 12]; }
+function ideaPool() {
+  const key = score.key, kw = keyWords(key), minor = key.endsWith("m"), tonic = kw.split(" ")[0] + (key.endsWith("m") ? " minor" : ""), time = score.time, t = score.tempo, nb = score.nbars;
+  const voices = score.parts.filter(p => p.kind === "voice"), pianos = score.parts.filter(p => p.kind === "piano");
+  const notesIn = pid => (score.bars[pid] || []).map((b, i) => parseBar(b).items.some(it => !it.rest) ? i : -1).filter(i => i >= 0);
+  const fullV = voices.filter(p => notesIn(p.id).length), emptyV = voices.filter(p => !notesIn(p.id).length);
+  const pianoBars = pianos.flatMap(p => notesIn(p.id)), anyBars = score.parts.flatMap(p => notesIn(p.id));
+  const last = anyBars.length ? Math.max(...anyBars) + 1 : 0, lyrics = score.parts.some(p => (score.bars[p.id] || []).some(b => /:[^\s]/.test(b)));
+  const names = ps => ps.map(p => p.name.toLowerCase()).join(", ").replace(/, ([^,]*)$/, " and $1");
+  const feel = t < 66 ? pick(["slow", "unhurried", "spacious"]) : t < 100 ? pick(["flowing", "gentle", "steady"]) : t < 132 ? pick(["bright", "lively", "bouncy"]) : pick(["fast", "driving", "energetic"]);
+  const mood = minor ? pick(["sorrowful", "dark", "yearning", "haunting"]) : pick(["warm", "hopeful", "joyful", "peaceful"]);
+  const STYLE = {"4/4": ["gospel", "blues", "hymn", "ballad", "power-ballad", "march", "soul"], "3/4": ["waltz", "lullaby", "folk-song", "minuet"], "6/8": ["lilting Celtic", "barcarolle", "jig", "lullaby"], "12/8": ["slow blues", "gospel shuffle", "doo-wop ballad"], "2/4": ["polka", "march", "folk-dance"], "2/2": ["hymn", "march", "Renaissance"], "5/4": ["odd-metre groove", "folk lament"], "7/8": ["Balkan dance", "odd-metre groove"]}[time] || ["hymn", "ballad"];
+  const style = pick(STYLE), words = pick(WORDS), n = pick([4, 8, 8, 16]);
+  const from = last + 1, to = last + n, pool = [];
+  const span = (a, b) => a === b ? `bar ${a}` : `bars ${a}–${b}`;
+  /* starting from nothing */
+  if (!anyBars.length) {
+    if (pianos.length) pool.push(`${n} bars of a ${feel} piano intro in ${kw}, ${time} at ${t} bpm`, `${n} bars of a ${style} piano part in ${kw}`, `A ${mood} piano introduction that sits on a ${tonic} chord and arpeggiates in quavers`);
+    if (voices.length) pool.push(`An ${n}-bar ${voices.length >= 4 ? "SATB" : names(voices)} setting of ‘${words}’ in ${kw}`, `${n} bars of a choral intro, outlining a ${mood} melody`, `A ${feel} ${time} melody for the ${voices[0].name.toLowerCase()} on the words ‘${words}’`);
+    if (voices.length && pianos.length) pool.push(`${n} bars: piano sets up a ${style} feel, then the choir enters on ‘${words}’`);
+  }
+  /* a tune is there but other voices are empty */
+  if (fullV.length && emptyV.length) {
+    const tune = fullV[0].name.toLowerCase(), b = notesIn(fullV[0].id);
+    pool.push(`Harmonise the ${tune} for ${names(emptyV)}`, `Add a ${pick(["gentle", "simple", "close"])} ${names(emptyV)} harmony under the ${tune} in ${span(b[0] + 1, b[b.length - 1] + 1)}`, `Give the ${names(emptyV)} ‘ooh’ chords under the ${tune}`);
+  }
+  if (fullV.length && pianos.length && !pianoBars.length) pool.push(`Write a ${style} piano accompaniment under the ${fullV[0].name.toLowerCase()}`, `Add a ${feel} piano part that doubles the choir, ${n === 4 ? "simply" : "with a little movement in the left hand"}`);
+  if (pianoBars.length && voices.length && !fullV.length) pool.push(`Write a ${voices[0].name.toLowerCase()} melody over the piano in ${span(Math.min(...pianoBars) + 1, Math.max(...pianoBars) + 1)} on the words ‘${words}’`, `Add a soft choir ‘aah’ over the piano, bars ${Math.min(...pianoBars) + 1}–${Math.max(...pianoBars) + 1}`);
+  /* there is music already: carry on, shape, finish */
+  if (anyBars.length) {
+    pool.push(`Continue for ${n} more bars (${span(from, to)}) in the same style`, `Add a ${pick([2, 4])}-bar ending that settles on a held ${tonic} chord`, `Repeat ${span(1, Math.min(last, 4))} a step higher, in ${keyWords(keyShift(key, 2))}`);
+    if (last >= 4) pool.push(`Start ${span(1, Math.floor(last / 2))} softly (p) and grow to forte by bar ${last}`);
+    if (last >= 4) pool.push(`Write a ${pick([2, 4])}-bar piano interlude after bar ${last}`, `Turn ${span(1, Math.min(last, 4))} into a canon between the ${voices.length >= 2 ? names(voices.slice(0, 2)) : "two hands"}`);
+    if (pianoBars.length) pool.push(`Make the piano ${pick(["more rhythmic", "simpler, with held minims,", "flow in broken chords", "walk in the left hand"])} in ${span(Math.min(...pianoBars) + 1, Math.max(...pianoBars) + 1)}`);
+    if (fullV.length >= 2) pool.push(`Give the ${pick(voices).name.toLowerCase()} a short solo line in ${span(from, from + 3)}, the others humming`, `Add a descant above the ${fullV[0].name.toLowerCase()} for the last ${Math.min(last, 4)} bars`);
+    if (lyrics) pool.push(`Set a second verse in ${span(from, to)}: ‘${pick(WORDS)}’`); else if (fullV.length) pool.push(`Put the words ‘${words}’ under the ${fullV[0].name.toLowerCase()}`);
+  }
+  /* any time */
+  if (anyBars.length) pool.push(`Write a ${minor ? "brighter" : "darker"} ${n}-bar middle section in ${keyWords(relKey(key))}, ${span(from, to)}`);
+  pool.push(`Try it in a ${pick(STYLE.filter(x => x !== style)) || style} style, still in ${time}`);
+  if (voices.length < 4) pool.push(`Add ${["soprano", "alto", "tenor", "bass"].filter(v => !voices.some(p => p.name.toLowerCase().startsWith(v))).slice(0, 2).join(" and ")} staves${fullV.length ? " and harmonise" : ""}`);
+  if (!pianos.length) pool.push(`Add a piano part in ${style} style under the choir`);
+  return [...new Set(pool)];
+}
+let lastIdeas = [];
+function fillExamples() {
+  let pool = ideaPool().filter(x => !lastIdeas.includes(x));
+  if (pool.length < 5) pool = ideaPool();
+  const out = []; while (pool.length && out.length < 7) out.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+  lastIdeas = out;
+  const box = $("examples"); box.innerHTML = "";
+  out.forEach(x => { const b = document.createElement("button"); b.type = "button"; b.textContent = x; b.onclick = () => { $("req").value = x; $("req").focus(); }; box.appendChild(b); });
+}
+$("exRandom").onclick = fillExamples;
+setTimeout(fillExamples, 0);
 
 const samplePromise = (window.claude && claude.use) ? claude.use("sample").catch(() => null) : Promise.resolve(null);
 const downloadsPromise = (window.claude && claude.use) ? claude.use("downloads").catch(() => null) : Promise.resolve(null);
@@ -1558,7 +1620,7 @@ async function run() {
       thread.rounds.push({questions: qs});
       log.push({who: "claude", text: (r.reply ? String(r.reply) : "A few questions first."), questions: qs, tid: thread.id, round: thread.rounds.length - 1});
     } else {
-      applyReply(r);
+      applyReply(r); fillExamples();
       log.push({who: "claude", text: (r && r.reply) ? String(r.reply) : "Done."});
       thread = null;
     }
@@ -2542,7 +2604,7 @@ async function openFile(f) {
   const name = f.name, ext = (name.split(".").pop() || "").toLowerCase();
   const bytes = new Uint8Array(await f.arrayBuffer());
   const title = name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ");
-  const useScore = (s, what) => { commit(() => { score = normalise(s); }); sel = null; selNote = null; render(); note(`Opened ${what} “${name}”: ${score.nbars} bars, ${score.parts.map(p => p.name).join(", ")}.`); };
+  const useScore = (s, what) => { commit(() => { score = normalise(s); }); sel = null; selNote = null; render(); fillExamples(); note(`Opened ${what} “${name}”: ${score.nbars} bars, ${score.parts.map(p => p.name).join(", ")}.`); };
   if (ext === "json") { const d = JSON.parse(new TextDecoder().decode(bytes)); const s = d.score || d; if (!Array.isArray(s.parts) || !s.bars) throw new Error("That .json isn't a piece saved from this app."); return useScore(clone(s), "the project"); }
   if (ext === "mid" || ext === "midi") return useScore(importMidi(bytes, title), "the MIDI file");
   if (ext === "musicxml" || ext === "xml") return useScore(importMusicXML(new TextDecoder().decode(bytes)), "the MusicXML file");
