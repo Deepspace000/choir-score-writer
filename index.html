@@ -126,6 +126,11 @@ button { cursor: pointer }
 .rmark { display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 5px; border: 2px solid var(--ink); font-weight: 700; font-size: 13px; border-radius: 2px; font-variant-numeric: tabular-nums }
 .erow { display: grid; grid-template-columns: 74px minmax(0,1fr); gap: 4px 8px; align-items: start }
 .erow label { font-size: 12.5px; color: var(--muted); padding-top: 7px }
+.srow { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 6px; align-items: center }
+.srow input, .srow select { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: var(--bg); min-width: 0 }
+.srow .mv { display: flex; gap: 2px }
+.srow.gone { opacity: .45 } .srow.gone input { text-decoration: line-through }
+@media (max-width: 520px) { .srow { grid-template-columns: minmax(0, 1fr) auto; } }
 .erow select { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: var(--bg) }
 .erow input { width: 100%; font-family: var(--f-mono); font-size: 13px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: var(--bg) }
 .erow .why { grid-column: 2; color: var(--warn); font-size: 12px }
@@ -212,6 +217,10 @@ details.help ul { padding-left: 18px; margin: 6px 0 0 }
           <button class="tb" type="button" id="bDel" title="Delete the selected bars">Delete</button>
           <button class="tb" type="button" id="bAdd" title="Add an empty bar at the end">+ Bar at end</button>
         </div>
+        <div class="grp">
+          <span class="lbl">Staves</span>
+          <button class="tb" type="button" id="sEdit" title="Add, remove, rename or reorder staves">Add / remove…</button>
+        </div>
       </div>
       <div class="paper" id="paper"><div class="sheet" id="sheet"></div></div>
       <p class="hint" id="hint">Click a bar to select it (Shift-click for several); double-click to type its notes. Drag a note up or down to change it, or onto another note to swap them. Parts can be muted with the buttons above the score.</p>
@@ -237,6 +246,21 @@ details.help ul { padding-left: 18px; margin: 6px 0 0 }
       </form>
     </aside>
   </main>
+</div>
+
+<div class="editor" id="stavesPanel" hidden role="dialog" aria-labelledby="spTitle">
+  <h3 id="spTitle">Staves</h3>
+  <div id="spRows" style="display:grid;gap:8px"></div>
+  <div class="row">
+    <button class="btn small" type="button" id="spAdd">+ Add a staff</button>
+    <button class="btn small" type="button" id="spAddPiano">+ Add a piano</button>
+  </div>
+  <p class="hint" style="margin:0">Removing a staff removes its music too (Undo brings it back). You can also ask Claude, e.g. “add a descant above the sopranos” or “remove the tenor staff”.</p>
+  <div class="row">
+    <button class="btn primary" type="button" id="spApply">Apply</button>
+    <span class="grow"></span>
+    <button class="btn small" type="button" id="spClose">Cancel</button>
+  </div>
 </div>
 
 <div class="editor" id="audioPanel" hidden role="dialog" aria-labelledby="apTitle">
@@ -947,6 +971,44 @@ $("bCopy").onclick = copyBars; $("bPaste").onclick = pasteBars; $("bIns").onclic
 $("bClear").onclick = clearBars; $("bDel").onclick = deleteBars;
 $("bAdd").onclick = () => commit(() => { score.parts.forEach(p => score.bars[p.id].push("")); score.nbars++; });
 
+/* ---------- staves panel: add, remove, rename, reorder ---------- */
+let staffDraft = null;
+const CLEF_NAMES = {treble: "Treble", treble8vb: "Treble 8 below (tenor)", bass: "Bass"};
+function openStaves() { staffDraft = score.parts.map(p => ({...p, gone: false})); drawStaves(); $("stavesPanel").hidden = false; }
+function drawStaves() {
+  const box = $("spRows"); box.innerHTML = "";
+  staffDraft.forEach((p, i) => {
+    const r = document.createElement("div"); r.className = "srow" + (p.gone ? " gone" : "");
+    const name = document.createElement("input"); name.value = p.name; name.setAttribute("aria-label", "Staff name"); name.oninput = () => p.name = name.value;
+    const clef = document.createElement("select"); clef.setAttribute("aria-label", "Clef");
+    Object.entries(CLEF_NAMES).forEach(([k, v]) => clef.add(new Option(v, k))); clef.value = p.clef; clef.onchange = () => p.clef = clef.value;
+    const mv = document.createElement("div"); mv.className = "mv";
+    [["↑", -1, "Move up"], ["↓", 1, "Move down"]].forEach(([t, d, lab]) => {
+      const b = document.createElement("button"); b.type = "button"; b.className = "tb"; b.textContent = t; b.title = lab; b.setAttribute("aria-label", lab + ": " + p.name);
+      b.disabled = i + d < 0 || i + d >= staffDraft.length;
+      b.onclick = () => { const j = i + d; [staffDraft[i], staffDraft[j]] = [staffDraft[j], staffDraft[i]]; drawStaves(); };
+      mv.appendChild(b);
+    });
+    const del = document.createElement("button"); del.type = "button"; del.className = "tb"; del.textContent = p.gone ? "Keep" : "Remove";
+    del.onclick = () => { p.gone = !p.gone; drawStaves(); };
+    r.append(name, clef, mv, del); box.appendChild(r);
+  });
+}
+function newId(base) { const used = new Set([...score.parts, ...staffDraft].map(p => p.id)); let id = base, n = 2; while (used.has(id)) id = base + n++; return id; }
+$("spAdd").onclick = () => { staffDraft.push({id: newId("P"), name: "New staff", clef: "treble", kind: "voice", gone: false}); drawStaves(); const ins = $("spRows").querySelectorAll("input"); ins[ins.length - 1].select(); };
+$("spAddPiano").onclick = () => { staffDraft.push({id: newId("PR"), name: "Piano RH", clef: "treble", kind: "piano", gone: false}, {id: newId("PL"), name: "Piano LH", clef: "bass", kind: "piano", gone: false}); drawStaves(); };
+$("spClose").onclick = () => { $("stavesPanel").hidden = true; staffDraft = null; };
+$("spApply").onclick = () => {
+  const keep = staffDraft.filter(p => !p.gone);
+  if (!keep.length) { flash("A piece needs at least one staff"); return; }
+  commit(() => {
+    score.parts = keep.map(({gone, ...p}) => ({...p, name: (p.name || "").trim() || p.id}));
+    score.parts.forEach(p => { if (!score.bars[p.id]) score.bars[p.id] = blankBars(score.nbars); });
+  });
+  $("stavesPanel").hidden = true; staffDraft = null; selNote = null; cursor = null; render();
+};
+$("sEdit").onclick = openStaves;
+
 document.addEventListener("keydown", e => {
   const tag = (document.activeElement && document.activeElement.tagName) || "";
   if (/INPUT|TEXTAREA|SELECT/.test(tag)) { if (e.key === "Escape" && !$("editor").hidden) $("edClose").click(); return; }
@@ -1036,7 +1098,7 @@ REPLY: one JSON object with only the keys you need:
   "bars": {"S": {"3": "C5/q D5/q E5/h"}, "PR": {"3": "…"}}
 }
 - "meta": only the fields that change. key is one of: C G D A E B F# F Bb Eb Ab Db Gb Am Em Bm F#m C#m Dm Gm Cm Fm Bbm. time is like "3/4" or "6/8".
-- "parts": the FULL new list in score order, only when parts are added, removed, renamed or reordered. Keep existing ids for existing parts.
+- "parts": the FULL new list in score order, only when parts are added, removed, renamed or reordered. Keep existing ids for existing parts. Staves the director asks for can be anything: divided voices (S1, S2), a descant or solo line, an instrument (flute, violin, cello, trumpet: kind "voice", the right clef, name it after the instrument), or a piano. Leave out a part to remove its staff; its music goes with it. Fill new staves with music if the request asks for it, otherwise leave their bars empty.
 - "remove" happens first, then "insert" (empty bars before bar "at"), then "bars".
 - "bars": bar numbers counted after remove/insert. Give each changed bar's whole content. Writing past the last bar adds bars; other parts get rests there.
 - "questions": only when you are asking instead of writing; then send no other changes.
