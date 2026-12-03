@@ -233,8 +233,17 @@ details.help ul { padding-left: 18px; margin: 6px 0 0 }
         </div>
         <div class="grp">
           <label class="lbl" for="recPart">Record into</label><select id="recPart" class="chip"></select>
-          <label class="lbl" for="recQ" style="margin-left:6px">Snap to</label>
-          <select id="recQ" class="chip"><option value="1">Crotchets</option><option value="0.5">Quavers</option><option value="0.25" selected>Semiquavers</option></select>
+          <label class="lbl" for="recQ" style="margin-left:6px">Quantise</label>
+          <select id="recQ" class="chip" title="Changing this re-snaps the last take">
+            <option value="0">Off (as played)</option>
+            <option value="0.25" selected>Semiquavers</option>
+            <option value="0.5">Quavers</option>
+            <option value="0.75">Dotted quavers</option>
+            <option value="1">Crotchets</option>
+            <option value="1.5">Dotted crotchets</option>
+            <option value="2">Minims</option>
+          </select>
+          <button class="tb" type="button" id="quantSel" title="Snap the notes in the selected bars of the Record-into staff to the Quantise length">Quantise selected bars</button>
         </div>
         <div class="grp">
           <button class="tb rec" type="button" id="recBtn" title="Record from the bar in ‘From bar’, after a one-bar count-in">● Record</button>
@@ -1695,18 +1704,46 @@ function stopRecord() {
   const now = actx.currentTime - r.t0 - r.lat;
   Object.values(r.open).forEach(n => { n.off = now; r.notes.push(n); });
   $("recBtn").classList.remove("on"); hits.forEach(h => h.el && h.el.classList.remove("playing"));
-  const grid = +$("recQ").value;
-  const notes = r.notes.map(n => ({t: n.on / r.spq, d: Math.max(0.05, (n.off - n.on) / r.spq), m: n.m})).filter(n => n.t > -grid / 2).map(n => ({...n, t: Math.max(0, n.t)}));
+  /* keep the take exactly as played (in crotchet beats), so it can be re-quantised later */
+  const notes = r.notes.map(n => ({t: n.on / r.spq, d: Math.max(0.03, (n.off - n.on) / r.spq), m: n.m})).filter(n => n.t > -0.25).map(n => ({...n, t: Math.max(0, n.t)}));
   if (!notes.length) { $("recInfo").textContent = "Nothing was recorded."; return; }
-  const tl = notesToTimeline(notes, grid).map(e => ({...e, t: e.t + r.from * r.bq}));
-  const bars = timelineToBars(tl, r.bq, r.from);
-  commit(() => {
-    while (score.nbars < bars.length) { score.parts.forEach(p => score.bars[p.id].push("")); score.nbars++; }
-    for (let b = r.from; b < bars.length; b++) score.bars[r.pid][b] = bars[b] || "";
-  });
-  const name = score.parts.find(p => p.id === r.pid).name;
-  $("recInfo").textContent = `Recorded ${notes.length} notes into ${name}, bars ${r.from + 1}–${bars.length}. Undo takes it back.`;
+  lastTake = {pid: r.pid, from: r.from, bq: r.bq, notes, before: score.bars[r.pid].slice(), nbarsBefore: score.nbars, written: null};
+  writeTake();
 }
+/* Off = as played, written to the nearest demisemiquaver (the finest the score shows) */
+function gridValue() { const g = +$("recQ").value; return g > 0 ? g : 0.125; }
+function writeTake() {
+  const T = lastTake, grid = gridValue();
+  const tl = notesToTimeline(T.notes, grid).map(e => ({...e, t: e.t + T.from * T.bq}));
+  const bars = timelineToBars(tl, T.bq, T.from);
+  commit(() => {
+    while (score.nbars < Math.max(bars.length, T.nbarsBefore)) { score.parts.forEach(p => score.bars[p.id].push("")); score.nbars++; }
+    score.bars[T.pid] = T.before.slice(); while (score.bars[T.pid].length < score.nbars) score.bars[T.pid].push("");
+    for (let b = T.from; b < bars.length; b++) score.bars[T.pid][b] = bars[b] || "";
+  });
+  T.written = JSON.stringify(score.bars[T.pid]);
+  const name = score.parts.find(p => p.id === T.pid).name, how = $("recQ").selectedOptions[0].text.toLowerCase();
+  $("recInfo").textContent = `Recorded ${T.notes.length} notes into ${name}, bars ${T.from + 1}–${bars.length}, quantised: ${how}. Change Quantise to re-snap this take; Undo takes it back.`;
+}
+let lastTake = null;
+$("recQ").addEventListener("change", () => {
+  /* re-snap the last take, as long as that staff hasn't been edited since */
+  if (lastTake && score.bars[lastTake.pid] && JSON.stringify(score.bars[lastTake.pid]) === lastTake.written) writeTake();
+  else lastTake = null;
+});
+$("quantSel").onclick = () => {
+  const r = selRange(); if (!r) { $("recInfo").textContent = "Select the bars to quantise first (click a bar, Shift-click for more)."; return; }
+  const pid = $("recPart").value, bq = barQ(score), grid = gridValue();
+  const notes = [];
+  for (let b = r[0]; b <= r[1]; b++) parseBar(score.bars[pid][b]).items.forEach(it => { if (!it.rest) it.pitches.forEach(p => notes.push({t: b * bq + it.start, d: it.q, m: p.midi})); });
+  if (!notes.length) { $("recInfo").textContent = "There are no notes in those bars of that staff."; return; }
+  const end = (r[1] + 1) * bq;
+  const tl = notesToTimeline(notes, grid).map(e => ({...e, d: Math.min(e.d, end - e.t)})).filter(e => e.d > 0 && e.t < end);
+  const bars = timelineToBars(tl, bq, r[0]);
+  commit(() => { for (let b = r[0]; b <= r[1]; b++) score.bars[pid][b] = bars[b] || ""; });
+  lastTake = null;
+  $("recInfo").textContent = `Quantised ${score.parts.find(p => p.id === pid).name}, bars ${r[0] + 1}–${r[1] + 1}, to ${$("recQ").selectedOptions[0].text.toLowerCase()}.`;
+};
 $("midiBtn").onclick = connectMidi;
 $("recBtn").onclick = () => rec ? stopRecord() : startRecord();
 $("recStop").onclick = () => { if (rec) stopRecord(); if (playing) stopPlay(); };
@@ -1994,9 +2031,20 @@ function parseMidi(bytes) {
   return {tempo: tempo || 120, time: ts && /^\d{1,2}\/(2|4|8|16)$/.test(ts) ? ts : "4/4", key: key || "C", groups: Object.values(groups).filter(g => g.notes.length)};
 }
 function notesToTimeline(notes, grid = 0.25) {
-  const qz = x => Math.round(x / grid) * grid, by = new Map();
-  notes.forEach(n => { const t = qz(n.t), e = Math.max(t + grid, qz(n.t + n.d)); const g = by.get(t) || {t, d: e - t, pitches: []}; g.d = Math.min(g.d, e - t); if (!g.pitches.includes(n.m)) g.pitches.push(n.m); by.set(t, g); });
-  const evs = [...by.values()].sort((a, b) => a.t - b.t);
+  const qz = x => Math.round(x / grid) * grid;
+  /* 1. notes struck together (within about a 32nd) are a chord; anything else is a separate note */
+  const sorted = notes.slice().sort((a, b) => a.t - b.t), groups = [];
+  sorted.forEach(n => {
+    const g = groups[groups.length - 1];
+    if (g && n.t - g.t0 < Math.min(0.1, grid / 2)) { if (!g.ms.includes(n.m)) g.ms.push(n.m); g.end = Math.min(g.end, n.t + n.d); }
+    else groups.push({t0: n.t, end: n.t + n.d, ms: [n.m]});
+  });
+  /* 2. snap each to the grid; if two land on the same spot, the later one moves to the next free spot */
+  const evs = []; let last = -Infinity;
+  groups.forEach(g => {
+    let t = qz(g.t0); if (t <= last + 1e-9) t = last + grid;
+    evs.push({t, d: Math.max(grid, qz(g.end) - t), pitches: g.ms}); last = t;
+  });
   evs.forEach((e, i) => { if (evs[i + 1]) e.d = Math.min(e.d, evs[i + 1].t - e.t); });
   return evs.filter(e => e.d > 0);
 }
