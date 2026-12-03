@@ -835,6 +835,34 @@ function enterLetter(letter) {
   if (pitch) preview(pitch[0].midi, part.kind);
   render();
 }
+/* Left/Right: step through the notes and rests of a part, across bar lines */
+function moveSel(dir) {
+  let pid, bar, idx;
+  if (selNote) ({pid, bar, idx} = selNote), idx += dir;
+  else if (cursor) {
+    pid = cursor.pid; bar = Math.min(cursor.bar, score.nbars - 1);
+    const items = parseBar(score.bars[pid][bar]).items, i = items.findIndex(it => it.start >= cursor.t - 1e-6);
+    idx = dir > 0 ? (i < 0 ? items.length : i) : (i < 0 ? items.length : i) - 1;
+  } else return;
+  for (let guard = 0; guard < 3; guard++) {
+    const items = parseBar(score.bars[pid][bar]).items;
+    if (idx < 0) { if (bar === 0) return; bar--; idx = parseBar(score.bars[pid][bar]).items.length - 1; }
+    else if (idx >= items.length && items.length) { if (bar >= score.nbars - 1) { selNote = null; cursor = {pid, bar: bar + 1, t: 0}; render(); return; } bar++; idx = 0; }
+    const now = parseBar(score.bars[pid][bar]).items;
+    if (!now.length) { selNote = null; cursor = {pid, bar, t: 0}; $("fromBar").value = bar + 1; render(); return; }
+    if (idx >= 0 && idx < now.length) {
+      const it = now[idx];
+      selNote = {pid, bar, idx}; sel = null; cursor = {pid, bar, t: it.start + it.q}; $("fromBar").value = bar + 1;
+      if (!it.rest) preview(it.pitches[it.pitches.length - 1].midi, kindOf(pid));
+      render(); return;
+    }
+  }
+}
+function pickDur(d) { inDur = d; if (selItem()) setDurSelected(); else updateTools(); }
+function toggleDot() {
+  const it = selItem();
+  if (it) { inDur = it.dur; inDots = it.dots ? 0 : 1; setDurSelected(); } else { inDots = inDots ? 0 : 1; updateTools(); }
+}
 function addChordLetter(letter) { /* Shift+letter: harmony note above the top note of the selected chord */
   const it = selItem(); if (!it || it.rest) return;
   const top = diaOf(it.pitches[it.pitches.length - 1]);
@@ -858,10 +886,11 @@ function noteToRest() { const it = selItem(); if (!it) return; commit(() => chan
 function toggleTie() { const it = selItem(); if (!it || it.rest) return; commit(() => changeItem(selNote.pid, selNote.bar, selNote.idx, x => { x.tie = !x.tie; })); }
 function setDurSelected() {
   const it = selItem(); if (!it) return;
-  const keepP = it.rest ? null : it.pitches; const s = selNote;
+  const keepP = it.rest ? null : it.pitches; const s = selNote, want = BASEQ[inDur] * (inDots ? 1.5 : 1);
   let res = null; commit(() => { res = writeAt(s.pid, s.bar, it.start, keepP, {dur: inDur, dots: inDots}); });
   if (res) { selNote = {pid: s.pid, bar: s.bar, idx: res.idx}; advanceCursor(s.pid, s.bar, it.start + res.q); }
   render();
+  if (res && res.q < want - 1e-9) flash("No room left in this bar for that length");
 }
 
 /* bar operations */
@@ -896,6 +925,7 @@ function updateTools() {
   $("bPaste").disabled = !(r && clip);
   $("bPaste").title = clip ? `Paste ${clip.count === 1 ? "1 bar" : clip.count + " bars"} at the first selected bar (Ctrl+V)` : "Copy some bars first";
   const it = selItem(), noteOk = !!(it && !it.rest);
+  if (it) { inDur = it.dur; inDots = it.dots ? 1 : 0; } /* the length buttons show the selected note */
   ["tSharp", "tFlat", "tNat", "tTie"].forEach(id => $(id).disabled = !noteOk);
   $("tDelNote").disabled = !it;
   $("tInput").setAttribute("aria-pressed", String(inputMode));
@@ -903,12 +933,12 @@ function updateTools() {
   $("tDot").setAttribute("aria-pressed", String(!!inDots)); $("tRest").setAttribute("aria-pressed", String(inRest));
   sheet.classList.toggle("input", inputMode);
   $("hint").textContent = inputMode
-    ? "Note input: click on a staff to put a note there. Click a length to change the note you just entered. Click further along the staff for the next note, or above or below a note to add a harmony note to it. The blue line shows where the next note goes. Keys: A–G add the next note, Shift+A–G add a harmony note, R a rest, 3–7 the length, Up/Down a semitone. Press N or Esc to stop."
-    : "Click a bar to select it (Shift-click for several); double-click to type its notes. Click a note to select it, drag it up or down to change it, or drag it onto another note to swap them.";
+    ? "Note input: click on a staff to put a note there. Click a length to change the note you just entered. Click further along the staff for the next note, or above or below a note to add a harmony note to it. The blue line shows where the next note goes. Keys: A–G add the next note, Shift+A–G add a harmony note, R a rest, Left/Right move between notes, 3–7 change the length, . turns the dot on or off, Up/Down move a semitone. Press N or Esc to stop."
+    : "Click a bar to select it (Shift-click for several); double-click to type its notes. Click a note to select it; Left/Right move to the next or previous note; the length buttons, 3–7 and . change its rhythm and dot. Drag a note up or down to change it, or onto another note to swap them.";
 }
 $("tInput").onclick = () => { inputMode = !inputMode; if (inputMode && !cursor && selNote) cursor = {pid: selNote.pid, bar: selNote.bar, t: 0}; render(); };
-document.querySelectorAll("#durGrp [data-dur]").forEach(b => b.onclick = () => { inDur = b.dataset.dur; updateTools(); setDurSelected(); });
-$("tDot").onclick = () => { inDots = inDots ? 0 : 1; updateTools(); setDurSelected(); };
+document.querySelectorAll("#durGrp [data-dur]").forEach(b => b.onclick = () => pickDur(b.dataset.dur));
+$("tDot").onclick = toggleDot;
 $("tRest").onclick = () => { inRest = !inRest; updateTools(); };
 $("tSharp").onclick = () => setAcc(1); $("tFlat").onclick = () => setAcc(-1); $("tNat").onclick = () => setAcc(0);
 $("tTie").onclick = toggleTie; $("tDelNote").onclick = noteToRest;
@@ -931,8 +961,9 @@ document.addEventListener("keydown", e => {
   if ((k === "ArrowUp" || k === "ArrowDown") && selNote) { e.preventDefault(); nudge(k === "ArrowUp" ? 1 : -1, ctrl ? (k === "ArrowUp" ? 1 : -1) : 0); return; }
   if (k === "Delete" || k === "Backspace") { e.preventDefault(); if (selNote) noteToRest(); else if (sel) clearBars(); return; }
   const durKey = {"3": "16", "4": "8", "5": "q", "6": "h", "7": "w"}[k];
-  if (durKey) { inDur = durKey; updateTools(); setDurSelected(); return; }
-  if (k === ".") { inDots = inDots ? 0 : 1; updateTools(); setDurSelected(); return; }
+  if ((k === "ArrowLeft" || k === "ArrowRight") && (selNote || cursor)) { e.preventDefault(); moveSel(k === "ArrowRight" ? 1 : -1); return; }
+  if (durKey) { pickDur(durKey); return; }
+  if (k === ".") { toggleDot(); return; }
   if (inputMode && /^[a-gA-G]$/.test(k) && e.shiftKey && selNote) { e.preventDefault(); addChordLetter(k.toUpperCase()); return; }
   if (inputMode && /^[a-gA-G]$/.test(k)) { e.preventDefault(); enterLetter(k.toUpperCase()); return; }
   if (inputMode && (k === "r" || k === "R" || k === "0")) { e.preventDefault(); enterLetter("R"); return; }
