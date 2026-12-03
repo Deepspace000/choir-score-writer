@@ -196,7 +196,7 @@ details.help ul { padding-left: 18px; margin: 6px 0 0 }
           <button class="tb" type="button" data-dur="8" title="Quaver (4)"><span class="glyph">♪</span></button>
           <button class="tb" type="button" data-dur="16" title="Semiquaver (5)"><span class="glyph">𝅘𝅥𝅯</span></button>
           <button class="tb" type="button" id="tDot" aria-pressed="false" title="Dotted (.)">•</button>
-          <button class="tb" type="button" id="tRest" aria-pressed="false" title="Rest (R)"><span class="glyph">𝄽</span></button>
+          <button class="tb" type="button" id="tRest" aria-pressed="false" title="Enter rests instead of notes (0). R swaps the selected note and rest"><span class="glyph">𝄽</span></button>
         </div>
         <div class="grp">
           <span class="lbl">Note</span>
@@ -675,7 +675,8 @@ function itemToken(it) {
   return (marks ? marks + " " : "") + t;
 }
 /* neighbouring plain rests are joined into the fewest rests; a bar of nothing but rests becomes a whole-bar rest */
-function barString(items) {
+function barString(items, tidy = true) {
+  if (!tidy) return items.map(itemToken).join(" "); /* single-note edits keep each rest as it is, so R can undo itself */
   if (items.length && items.every(i => i.rest && !i.marks.length)) return "";
   const out = []; let run = 0;
   const flush = () => { if (run > 1e-9) out.push(...restsFor(run)); run = 0; };
@@ -719,7 +720,7 @@ function writeAt(pid, bar, t, pitches, durSpec) {
 function changeItem(pid, bar, idx, fn) {
   const parsed = parseBar(score.bars[pid][bar]); const it = parsed.items[idx]; if (!it) return;
   fn(it, parsed.items); it.pitches.sort((a, b) => a.midi - b.midi);
-  score.bars[pid][bar] = barString(parsed.items);
+  score.bars[pid][bar] = barString(parsed.items, false);
 }
 function selItem() { if (!selNote) return null; const p = parseBar(score.bars[selNote.pid]?.[selNote.bar]); return p.items[selNote.idx] || null; }
 
@@ -947,6 +948,28 @@ function setAcc(alter) {
   const k = selNote.k != null && selNote.k < it.pitches.length ? selNote.k : null;
   commit(() => changeItem(selNote.pid, selNote.bar, selNote.idx, x => { x.pitches = x.pitches.map((p, i) => (k == null || i === k) ? (alter === 0 ? {...mkPitch(p.step, 0, p.oct), acc: keyAlter(p.step) ? "n" : ""} : mkPitch(p.step, alter, p.oct)) : p); }));
 }
+/* R: a note becomes a rest of the same length, and a rest becomes a note (at the pitch of the last note before it) */
+const restMemory = {}; /* pitches of notes turned into rests, so R can bring them back */
+function toggleRest() {
+  const it = selItem(); if (!it) return;
+  const memKey = `${selNote.pid}|${selNote.bar}|${it.start}`;
+  if (it.rest && restMemory[memKey]) {
+    const ps = restMemory[memKey].map(p => ({...p})), s = selNote; delete restMemory[memKey];
+    commit(() => changeItem(s.pid, s.bar, s.idx, x => { x.rest = false; x.pitches = ps; }));
+    selNote = {pid: s.pid, bar: s.bar, idx: s.idx}; preview(ps[ps.length - 1].midi, kindOf(s.pid)); render(); return;
+  }
+  if (!it.rest) { restMemory[memKey] = it.pitches.map(p => ({...p})); commit(() => changeItem(selNote.pid, selNote.bar, selNote.idx, x => { x.rest = true; x.pitches = []; x.tie = false; x.lyric = ""; })); selNote.k = -1; render(); return; }
+  const s = selNote, part = score.parts.find(p => p.id === s.pid);
+  let pitch = null;
+  for (let b = s.bar; b >= 0 && !pitch; b--) {
+    const items = parseBar(score.bars[s.pid][b]).items, from = b === s.bar ? s.idx - 1 : items.length - 1;
+    for (let i = from; i >= 0; i--) if (!items[i].rest) { pitch = items[i].pitches[items[i].pitches.length - 1]; break; }
+  }
+  if (!pitch) pitch = fromDia(topDia(part.clef) - 4); /* middle line of the staff */
+  const p = {...pitch};
+  commit(() => changeItem(s.pid, s.bar, s.idx, x => { x.rest = false; x.pitches = [p]; }));
+  selNote = {pid: s.pid, bar: s.bar, idx: s.idx, k: 0}; preview(p.midi, part.kind); render();
+}
 /* deleting a rest closes the gap: later notes in the bar move back and the space goes to the end of the bar */
 function deleteRest() {
   const s = selNote, parsed = parseBar(score.bars[s.pid][s.bar]), it = parsed.items[s.idx]; if (!it || !it.rest) return;
@@ -1009,8 +1032,8 @@ function updateTools() {
   $("tDot").setAttribute("aria-pressed", String(!!inDots)); $("tRest").setAttribute("aria-pressed", String(inRest));
   sheet.classList.toggle("input", inputMode);
   $("hint").textContent = inputMode
-    ? "Note input: click on a staff to put a note there. Click a length to change the note you just entered. Click further along the staff for the next note, or above or below a note to add a harmony note to it. The blue line shows where the next note goes. Keys: A–G add the next note, Shift+A–G add a harmony note, R a rest, Left/Right move between notes, 1–6 change the length (1 semibreve, 2 minim, 3 crotchet, 4 quaver, 5 semiquaver, 6 demisemiquaver), . turns the dot on or off, Up/Down move the note a step on the staff (Shift: a semitone, Ctrl: an octave), Alt+Up/Down pick a note inside a chord. Press N or Esc to stop."
-    : "Click a bar to select it (Shift-click for several); double-click to type its notes. Click a note or rest to select it (Delete turns a note into a rest, or removes a rest and closes the gap; A–G turns a rest into a note); Left/Right move to the next or previous note; Up/Down move it a step on the staff (Shift: a semitone, Ctrl: an octave); click one note of a chord, or use Alt+Up/Down, to change just that note; the length buttons, 1–6 and . change its rhythm and dot. Drag a note up or down to change it, or onto another note to swap them.";
+    ? "Note input: click on a staff to put a note there. Click a length to change the note you just entered. Click further along the staff for the next note, or above or below a note to add a harmony note to it. The blue line shows where the next note goes. Keys: A–G add the next note, Shift+A–G add a harmony note, R turns the selected note into a rest or back, 0 adds a rest next, Left/Right move between notes, 1–6 change the length (1 semibreve, 2 minim, 3 crotchet, 4 quaver, 5 semiquaver, 6 demisemiquaver), . turns the dot on or off, Up/Down move the note a step on the staff (Shift: a semitone, Ctrl: an octave), Alt+Up/Down pick a note inside a chord. Press N or Esc to stop."
+    : "Click a bar to select it (Shift-click for several); double-click to type its notes. Click a note or rest to select it (Delete turns a note into a rest, or removes a rest and closes the gap; A–G or R turns a rest into a note, R turns a note into a rest); Left/Right move to the next or previous note; Up/Down move it a step on the staff (Shift: a semitone, Ctrl: an octave); click one note of a chord, or use Alt+Up/Down, to change just that note; the length buttons, 1–6 and . change its rhythm and dot. Drag a note up or down to change it, or onto another note to swap them.";
 }
 $("tInput").onclick = () => { inputMode = !inputMode; if (inputMode && !cursor && selNote) cursor = {pid: selNote.pid, bar: selNote.bar, t: 0}; render(); };
 document.querySelectorAll("#durGrp [data-dur]").forEach(b => b.onclick = () => pickDur(b.dataset.dur));
@@ -1085,6 +1108,7 @@ document.addEventListener("keydown", e => {
   const onRest = !!(selItem() && selItem().rest);
   if (inputMode && /^[a-gA-G]$/.test(k) && e.shiftKey && selNote && !onRest) { e.preventDefault(); addChordLetter(k.toUpperCase()); return; }
   if ((inputMode || onRest) && /^[a-gA-G]$/.test(k)) { e.preventDefault(); enterLetter(k.toUpperCase()); return; }
+  if ((k === "r" || k === "R") && selItem()) { e.preventDefault(); toggleRest(); return; }
   if (inputMode && (k === "r" || k === "R" || k === "0")) { e.preventDefault(); enterLetter("R"); return; }
 });
 
