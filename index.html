@@ -44,6 +44,18 @@ button { cursor: pointer }
 .btn { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 6px 12px; font-weight: 500 }
 .btn:hover { border-color: var(--accent) }
 .btn:disabled { opacity: .45; cursor: default }
+.cdlg { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); max-width: 560px; width: calc(100% - 32px); padding: 20px 22px }
+.cdlg::backdrop { background: rgba(10,14,22,.45) }
+.cdlg h2 { margin: 0 0 6px; font-size: 19px }
+.cdlg h3 { margin: 16px 0 6px; font-size: 15px }
+.cdlg p, .cdlg li { font-size: 14px; line-height: 1.45; color: var(--ink) }
+.cdlg .sub { color: var(--muted); font-size: 13px }
+.cdlg ol { padding-left: 20px; margin: 6px 0 }
+.cdlg .way { border: 1px solid var(--line); border-radius: 10px; padding: 4px 14px 12px; margin-top: 10px }
+.cdlg .krow { display: flex; gap: 8px; margin-top: 8px }
+.cdlg .krow input { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--bg); color: var(--ink); font: 13px "JetBrains Mono", monospace }
+.cdlg .foot { display: flex; justify-content: flex-end; margin-top: 14px }
+.cstate { font-size: 12px; color: var(--muted); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; justify-self: start }
 .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600 }
 .btn.small { padding: 3px 9px; font-size: 13px }
 .btn.warn { color: var(--warn) }
@@ -74,6 +86,8 @@ button { cursor: pointer }
 .nsel { position: absolute; pointer-events: none; border: 2px solid #2A44A6; border-radius: 6px; background: rgba(42,68,166,.08) }
 .icursor { position: absolute; pointer-events: none; width: 3px; border-radius: 2px; background: #2A44A6; opacity: .7; animation: blink 1.1s steps(2, start) infinite }
 @keyframes blink { to { opacity: .15 } }
+.mbox { position: absolute; pointer-events: none; border: 1.5px dashed #2A44A6; background: rgba(42,68,166,.07); z-index: 5 }
+.nsel.multi { border-width: 1.5px; border-radius: 5px }
 .ghost { position: absolute; pointer-events: none; width: 13px; height: 10px; border-radius: 50%; background: #2A44A6; transform: translate(-50%, -50%) rotate(-20deg); opacity: .85 }
 .ghost-lbl { position: absolute; pointer-events: none; transform: translate(10px, -150%); background: #2A44A6; color: #fff; font: 600 12px var(--f-body); padding: 1px 6px; border-radius: 4px; white-space: nowrap }
 .swap-target { position: absolute; pointer-events: none; border: 2px dashed #2A44A6; border-radius: 6px }
@@ -276,8 +290,31 @@ details.help ul { padding-left: 18px; margin: 6px 0 0 }
           <button class="btn primary" type="submit" id="send">Write it</button>
         </div>
         <div class="status" id="status"></div>
+        <button type="button" class="cstate" id="connState">Connect Claude…</button>
       </form>
     </aside>
+    <dialog class="cdlg" id="connectDlg" aria-labelledby="connTitle">
+      <h2 id="connTitle">Connect Claude</h2>
+      <p class="sub" id="connWhy">Writing music from what you type, writing an accompaniment, and reading a PDF or photo of a score need Claude. Editing, playback, recording and saving work without it.</p>
+      <div class="way">
+        <h3>1. Open the Claude version (no key needed)</h3>
+        <p>The same app runs inside Claude and uses your Claude plan. Sign in to claude.ai, then open:</p>
+        <p><a class="btn primary" id="connOpen" href="https://claude.ai/artifact/MVUoyoeQPuL7JRowbyxD2i" target="_blank" rel="noopener">Open the Claude version ↗</a></p>
+        <p class="sub">It opens for the account that owns it. To let someone else use it, share it from the Share menu on that page.</p>
+      </div>
+      <div class="way">
+        <h3>2. Use your own Anthropic API key (on this web copy)</h3>
+        <ol>
+          <li>Go to <a href="https://console.anthropic.com" target="_blank" rel="noopener">console.anthropic.com</a> and sign in or make an account.</li>
+          <li>Under <b>Billing</b>, add some credit. Each request is paid for from it, usually a few cents.</li>
+          <li>Under <b>API keys</b>, press <b>Create key</b> and copy it (it starts with sk-ant-).</li>
+          <li>Paste it here and press Save.</li>
+        </ol>
+        <div class="krow"><input id="connKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" aria-label="Anthropic API key"><button class="btn primary" type="button" id="connSave">Save</button><button class="btn" type="button" id="connForget">Forget</button></div>
+        <p class="sub" id="connKeyInfo">The key is kept only in this browser on this device, and is sent only to Anthropic.</p>
+      </div>
+      <div class="foot"><button class="btn" type="button" id="connClose">Close</button></div>
+    </dialog>
   </main>
 </div>
 
@@ -427,6 +464,7 @@ function normalise(s) {
   s.time = String(s.time || ""); if (!/^\d{1,2}\/(2|4|8|16)$/.test(s.time)) s.time = "4/4";
   if (!(s.key in FIFTHS)) s.key = "C";
   if (!(s.pianoSound in PIANO_SOUNDS)) s.pianoSound = "grand";
+  if (!(s.voiceSound in VOICE_SOUNDS)) s.voiceSound = "aah";
   s.title = String(s.title || "Untitled").slice(0, 80);
   s.bars = s.bars || {};
   let n = Math.max(1, s.nbars | 0);
@@ -665,6 +703,14 @@ function render() {
       sheet.appendChild(d);
     } else selNote = null;
   }
+  /* notes picked with the drag box */
+  selNotes = selNotes.filter(s => {
+    const n = noteMap.find(m => m.pid === s.pid && m.bar === s.bar && m.idx === s.idx); if (!n) return false;
+    const ys = nYs(n), y0 = Math.min(...ys) - 8, y1 = Math.max(...ys) + 8;
+    const d = document.createElement("div"); d.className = "nsel multi";
+    Object.assign(d.style, {left: (n.x - 11) + "px", top: y0 + "px", width: "22px", height: (y1 - y0) + "px"}); sheet.appendChild(d);
+    return true;
+  });
   showIssues(); updateTools();
 }
 function showIssues() {
@@ -709,6 +755,23 @@ function renderMixer() {
     s.onchange = () => { commit(() => score.pianoSound = s.value); auditionPiano(); };
     m.append(l2, s);
   }
+  if (score.parts.some(p => p.kind === "voice")) {
+    const l3 = document.createElement("label"); l3.className = "lbl"; l3.textContent = "Voice sound"; l3.htmlFor = "voiceSound"; l3.style.marginLeft = "10px";
+    const s = document.createElement("select"); s.id = "voiceSound"; s.className = "chip";
+    Object.entries(VOICE_SOUNDS).forEach(([k, v]) => s.add(new Option(v.name, k)));
+    s.value = score.voiceSound;
+    s.onchange = () => { commit(() => score.voiceSound = s.value); auditionVoice(); };
+    m.append(l3, s);
+  }
+}
+function auditionVoice() {
+  try {
+    initAudio(); actx.resume();
+    const keep = playGain; playGain = actx.createGain(); playGain.connect(master); playGain.connect(wet);
+    const t = actx.currentTime + 0.03;
+    [[48, 0], [55, 0.25], [64, 0.5], [72, 0.75]].forEach(([m, dt]) => playVoice(m, t + dt, 2.2 - dt, 0.075));
+    playGain = keep;
+  } catch (e) {}
 }
 function auditionPiano() {
   try {
@@ -745,6 +808,8 @@ $("edAsk").onclick = () => askAbout(selBar, selBar);
 function askAbout(a, b) { const t = $("req"); t.value = a === b ? `In bar ${a + 1}, ` : `In bars ${a + 1}–${b + 1}, `; t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
 
 /* ---------- selection, note input, dragging ---------- */
+let selNotes = [], mq = null; /* drag-box selection: [{pid,bar,idx}] */
+function nYs(n) { return n.isRest ? [(staffBoxes.find(s => s.pid === n.pid && s.bar === n.bar) || {top: 0}).top + 20] : n.ys; }
 let sel = null, selNote = null, inputMode = false, inDur = "q", inDots = 0, inRest = false, cursor = null, drag = null;
 let clip = null; try { clip = JSON.parse(localStorage.getItem(STORE + ".clip") || "null"); } catch (e) {}
 const LET = "CDEFGAB";
@@ -761,7 +826,8 @@ const ACC = {"0": "", "1": "#", "2": "##", "-1": "b", "-2": "bb"};
 function mkPitch(step, alter, oct) { return {step, acc: ACC[alter] ?? "", alter, oct, midi: 12 * (oct + 1) + SEMI[step] + alter}; }
 function fromDia(dia) { const l = ((dia % 7) + 7) % 7, oct = Math.floor(dia / 7), s = LET[l]; return mkPitch(s, keyAlter(s), oct); }
 function diaOf(p) { return p.oct * 7 + LET.indexOf(p.step); }
-function fromMidi(m) { const names = (FIFTHS[score.key] || 0) < 0 ? FLAT_N : SHARP_N, n = names[((m % 12) + 12) % 12]; return parsePitch(n + (Math.floor(m / 12) - 1)); }
+let spellKey = null; /* set while importing, so notes are spelled in the new score's key */
+function fromMidi(m) { const names = (FIFTHS[spellKey || score.key] || 0) < 0 ? FLAT_N : SHARP_N, n = names[((m % 12) + 12) % 12]; return parsePitch(n + (Math.floor(m / 12) - 1)); }
 function pname(p) { return p.step + (p.acc === "#" ? "♯" : p.acc === "b" ? "♭" : p.acc === "##" ? "𝄪" : p.acc === "bb" ? "𝄫" : p.acc === "n" ? "♮" : "") + p.oct; }
 function itemToken(it) {
   const marks = it.marks.map(m => "!" + m).join(" ");
@@ -873,12 +939,41 @@ sheet.addEventListener("pointerdown", e => {
   if (hit) { drag = {hit, p0: p, moved: false, dia: 0, swap: null, lastMidi: hit.n.isRest ? null : hit.n.it.pitches[hit.k].midi}; sheet.setPointerCapture(e.pointerId); e.preventDefault(); return; }
   const box = staffAt(p);
   if (inputMode && box) { e.preventDefault(); placeAt(box, p); return; }
-  const b = barAt(p);
-  if (b == null) { sel = null; selNote = null; render(); return; }
-  if (e.shiftKey && sel) sel.b = b; else sel = {a: b, b};
-  selNote = null; $("fromBar").value = Math.min(sel.a, sel.b) + 1; render();
+  /* empty paper: a click selects bars; a drag draws a box around notes */
+  mq = {p0: p, shift: e.shiftKey, el: null};
+  if (e.pointerType === "mouse") { try { sheet.setPointerCapture(e.pointerId); } catch (_) {} e.preventDefault(); }
 });
+function clickBar(p, shift) {
+  const b = barAt(p);
+  selNotes = [];
+  if (b == null) { sel = null; selNote = null; render(); return; }
+  if (shift && sel) sel.b = b; else sel = {a: b, b};
+  selNote = null; $("fromBar").value = Math.min(sel.a, sel.b) + 1; render();
+}
+function boxNotes(a, b) {
+  const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
+  return noteMap.filter(n => n.x >= x0 - 6 && n.x <= x1 + 6 && nYs(n).some(y => y >= y0 - 5 && y <= y1 + 5)).map(n => ({pid: n.pid, bar: n.bar, idx: n.idx}));
+}
+function endMarquee(e) {
+  const m = mq; mq = null; if (!m) return;
+  if (!m.el) { clickBar(m.p0, m.shift); return; }
+  m.el.remove();
+  const got = boxNotes(m.p0, localPt(e)), key = s => s.pid + "|" + s.bar + "|" + s.idx;
+  const have = new Set(m.shift ? selNotes.map(key) : []);
+  selNotes = m.shift ? selNotes.slice() : [];
+  got.forEach(s => { if (!have.has(key(s))) { have.add(key(s)); selNotes.push(s); } });
+  sel = null; selNote = null; cursor = null; render();
+  const nn = selNotes.length;
+  if (!nn) flash("No notes inside that box.");
+}
 sheet.addEventListener("pointermove", e => {
+  if (mq) {
+    const p = localPt(e);
+    if (!mq.el && Math.hypot(p.x - mq.p0.x, p.y - mq.p0.y) < 6) return;
+    if (!mq.el) { mq.el = document.createElement("div"); mq.el.className = "mbox"; sheet.appendChild(mq.el); }
+    Object.assign(mq.el.style, {left: Math.min(p.x, mq.p0.x) + "px", top: Math.min(p.y, mq.p0.y) + "px", width: Math.abs(p.x - mq.p0.x) + "px", height: Math.abs(p.y - mq.p0.y) + "px"});
+    return;
+  }
   if (!drag || drag.hit.n.isRest) return;
   const p = localPt(e), dx = p.x - drag.p0.x, dy = p.y - drag.p0.y;
   if (!drag.moved && Math.hypot(dx, dy) < 4) return;
@@ -904,10 +999,12 @@ sheet.addEventListener("pointermove", e => {
   if (np.midi !== drag.lastMidi) { drag.lastMidi = np.midi; preview(np.midi, n.kind); }
 });
 function endDrag(e) {
+  if (mq) return endMarquee(e);
   if (!drag) return;
   const d = drag; drag = null; clearGhost();
   const n = d.hit.n;
   if (!d.moved) {
+    selNotes = [];
     selNote = {pid: n.pid, bar: n.bar, idx: n.idx, k: d.hit.k}; sel = null;
     cursor = {pid: n.pid, bar: n.bar, t: n.isRest ? n.it.start : n.it.start + n.it.q}; /* on a rest, a typed note goes in its place */
     if (!n.isRest) preview(n.it.pitches[d.hit.k].midi, n.kind);
@@ -928,7 +1025,20 @@ function endDrag(e) {
   selNote = {pid: n.pid, bar: n.bar, idx: n.idx, k: keyIndexOf(moved)}; render();
 }
 sheet.addEventListener("pointerup", endDrag);
-sheet.addEventListener("pointercancel", () => { drag = null; clearGhost(); });
+sheet.addEventListener("pointercancel", () => { drag = null; clearGhost(); if (mq && mq.el) mq.el.remove(); mq = null; });
+/* the boxed notes become rests (their words and markings go too); each bar's rests are then tidied */
+function deleteBoxed() {
+  const byBar = {};
+  selNotes.forEach(s => (byBar[s.pid + "|" + s.bar] ||= {pid: s.pid, bar: s.bar, idx: new Set()}).idx.add(s.idx));
+  let count = 0;
+  commit(() => Object.values(byBar).forEach(g => {
+    const items = parseBar(score.bars[g.pid][g.bar]).items;
+    items.forEach((it, i) => { if (g.idx.has(i) && !it.rest) { count++; Object.assign(it, {rest: true, pitches: [], lyric: "", tie: false, marks: []}); } });
+    score.bars[g.pid][g.bar] = barString(items);
+  }));
+  selNotes = []; render();
+  flash(`Deleted ${count} note${count === 1 ? "" : "s"}. Undo brings them back.`);
+}
 sheet.addEventListener("dblclick", e => { if (inputMode) return; const b = barAt(localPt(e)); if (b != null) openEditor(b); });
 
 function placeAt(box, p) {
@@ -1114,7 +1224,7 @@ function pasteBars() {
 function flash(t) { const s = $("selInfo"); s.textContent = t; setTimeout(updateTools, 1400); }
 function updateTools() {
   const r = selRange();
-  $("selInfo").textContent = r ? (r[0] === r[1] ? `Bar ${r[0] + 1}` : `Bars ${r[0] + 1}–${r[1] + 1}`) : "None selected";
+  $("selInfo").textContent = selNotes.length ? `${selNotes.length} note${selNotes.length > 1 ? "s" : ""} boxed · Delete removes` : r ? (r[0] === r[1] ? `Bar ${r[0] + 1}` : `Bars ${r[0] + 1}–${r[1] + 1}`) : "None selected";
   ["bEdit", "bCopy", "bIns", "bClear", "bDel"].forEach(id => $(id).disabled = !r);
   $("bPaste").disabled = !(r && clip);
   $("bPaste").title = clip ? `Paste ${clip.count === 1 ? "1 bar" : clip.count + " bars"} at the first selected bar (Ctrl+V)` : "Copy some bars first";
@@ -1183,7 +1293,7 @@ document.addEventListener("keydown", e => {
   const tag = (document.activeElement && document.activeElement.tagName) || "";
   if (/INPUT|TEXTAREA|SELECT/.test(tag)) { if (e.key === "Escape" && !$("editor").hidden) $("edClose").click(); return; }
   const k = e.key, ctrl = e.ctrlKey || e.metaKey;
-  if (k === "Escape") { if (!$("editor").hidden) $("edClose").click(); else if (inputMode) { inputMode = false; updateTools(); } else { sel = null; selNote = null; render(); } return; }
+  if (k === "Escape") { if (!$("editor").hidden) $("edClose").click(); else if (inputMode) { inputMode = false; updateTools(); } else { sel = null; selNote = null; selNotes = []; render(); } return; }
   if (ctrl && k.toLowerCase() === "c" && sel) { e.preventDefault(); copyBars(); return; }
   if (ctrl && k.toLowerCase() === "v" && sel) { e.preventDefault(); pasteBars(); return; }
   if (ctrl && k.toLowerCase() === "z") { e.preventDefault(); (e.shiftKey ? $("redo") : $("undo")).click(); return; }
@@ -1195,7 +1305,7 @@ document.addEventListener("keydown", e => {
     if (e.altKey) chordStep(dir); else nudge(dir, ctrl ? "oct" : e.shiftKey ? "semi" : "step");
     return;
   }
-  if (k === "Delete" || k === "Backspace") { e.preventDefault(); if (selNote) noteToRest(); else if (sel) clearBars(); return; }
+  if (k === "Delete" || k === "Backspace") { e.preventDefault(); if (selNotes.length) deleteBoxed(); else if (selNote) noteToRest(); else if (sel) clearBars(); return; }
   const durKey = {"1": "w", "2": "h", "3": "q", "4": "8", "5": "16", "6": "32"}[k];
   if ((k === "ArrowLeft" || k === "ArrowRight") && (selNote || cursor)) { e.preventDefault(); moveSel(k === "ArrowRight" ? 1 : -1); return; }
   if (durKey) { pickDur(durKey); return; }
@@ -1224,6 +1334,84 @@ EXAMPLES.forEach(x => { const b = document.createElement("button"); b.type = "bu
 const samplePromise = (window.claude && claude.use) ? claude.use("sample").catch(() => null) : Promise.resolve(null);
 const downloadsPromise = (window.claude && claude.use) ? claude.use("downloads").catch(() => null) : Promise.resolve(null);
 let sampleOff = false, ctl = null;
+/* ---------- connecting Claude: the artifact's own Claude, or the user's API key on the web copy ---------- */
+const KEY_STORE = STORE + ".apikey";
+function apiKey() { try { return localStorage.getItem(KEY_STORE) || ""; } catch (e) { return ""; } }
+let sdkPromise = null;
+function loadSdk() { return sdkPromise ||= import("https://esm.sh/@anthropic-ai/sdk").then(m => m.default || m.Anthropic).catch(e => { sdkPromise = null; throw {code: "api_unreachable"}; }); }
+function blobToB64(b) { return new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1]); r.onerror = bad; r.readAsDataURL(b); }); }
+function looseJson(text) {
+  const t = String(text || "").replace(/^\s*```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "");
+  try { return JSON.parse(t); } catch (e) {}
+  const a = t.indexOf("{"), b = t.lastIndexOf("}");
+  if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch (e) {} }
+  throw {code: "invalid_json"};
+}
+const apiClaude = {
+  async limits() { return {images: true}; },
+  async json(input, opts = {}) {
+    const Anthropic = await loadSdk();
+    const client = new Anthropic({apiKey: apiKey(), dangerouslyAllowBrowser: true});
+    const msgs = typeof input === "string" ? [{role: "user", content: input}] : input.map(m => ({role: m.role, content: m.content}));
+    const last = msgs[msgs.length - 1], parts = [];
+    for (const img of opts.images || []) parts.push({type: "image", source: {type: "base64", media_type: img.type || "image/jpeg", data: await blobToB64(img)}});
+    parts.push({type: "text", text: last.content + "\n\nReply with the JSON object only, no other text."});
+    last.content = parts;
+    try {
+      const stream = client.beta.messages.stream({
+        model: "claude-opus-5-5", max_tokens: 64000, messages: msgs,
+        output_config: {effort: opts.modelTier === "complex" ? "high" : "medium"},
+        betas: ["server-side-fallback-2026-07-01"], fallbacks: "default"
+      }, {signal: opts.signal});
+      if (opts.onText) stream.on("text", (delta, snapshot) => opts.onText({text: snapshot, delta}));
+      const msg = await stream.finalMessage();
+      if (msg.stop_reason === "refusal") throw {code: "refused"};
+      if (msg.stop_reason === "max_tokens") throw {code: "max_tokens"};
+      const text = msg.content.filter(b => b.type === "text").map(b => b.text).join("");
+      if (!text.trim()) throw {code: "empty_completion"};
+      return looseJson(text);
+    } catch (e) {
+      if (e && e.code && !e.status) throw e;
+      if (opts.signal && opts.signal.aborted) throw {code: "cancelled"};
+      const st = e && e.status, msg = String(e && e.message || "");
+      if (st === 401 || st === 403) throw {code: "bad_key"};
+      if (st === 429 || st === 529) throw {code: "rate_limited"};
+      if (st === 400 && /credit/i.test(msg)) throw {code: "no_credit"};
+      if (st === 413) throw {code: "prompt_too_large"};
+      if (!st) throw {code: "api_unreachable"};
+      throw {code: "upstream_error"};
+    }
+  }
+};
+/* the Claude to use: the artifact's own when it works, else the saved API key, else none */
+async function getClaude() {
+  const s = await samplePromise;
+  if (s && !sampleOff) return s;
+  return apiKey() ? apiClaude : null;
+}
+function showConnect(why) {
+  $("connWhy").textContent = (why ? why + " " : "") + "Writing music from what you type, writing an accompaniment, and reading a PDF or photo of a score need Claude. Editing, playback, recording and saving work without it.";
+  $("connKey").value = ""; connInfo(); $("connectDlg").showModal();
+}
+function connInfo() {
+  const k = apiKey();
+  $("connKeyInfo").textContent = k ? `A key is saved (ending …${k.slice(-4)}). It is kept only in this browser on this device, and is sent only to Anthropic.` : "The key is kept only in this browser on this device, and is sent only to Anthropic.";
+  $("connForget").hidden = !k;
+}
+async function connState() {
+  const s = await samplePromise;
+  $("connState").textContent = s && !sampleOff ? "Claude is connected (Claude version)" : apiKey() ? "Claude is connected with your API key · change…" : "Claude isn't connected · how to connect…";
+}
+$("connState").onclick = () => showConnect("");
+$("connClose").onclick = () => $("connectDlg").close();
+$("connSave").onclick = () => {
+  const k = $("connKey").value.trim();
+  if (!/^sk-ant-/.test(k)) { $("connKeyInfo").textContent = "That doesn't look like an Anthropic API key. It should start with sk-ant-."; return; }
+  try { localStorage.setItem(KEY_STORE, k); } catch (e) {}
+  $("connKey").value = ""; connInfo(); connState(); $("connectDlg").close();
+};
+$("connForget").onclick = () => { try { localStorage.removeItem(KEY_STORE); } catch (e) {} connInfo(); connState(); };
+connState();
 
 function compactScore() {
   return JSON.stringify({meta: {title: score.title, tempo: score.tempo, time: score.time, key: score.key},
@@ -1296,7 +1484,11 @@ const ERR = {
   empty_completion: "Claude sent nothing back. Try a shorter or clearer request.",
   invalid_json: "Claude's answer couldn't be read as notes. Try again, or ask for less at a time.",
   prompt_too_large: "The piece is too long to send in one go. Ask about fewer bars.",
-  upstream_error: "The connection to Claude dropped. Try again."
+  upstream_error: "The connection to Claude dropped. Try again.",
+  bad_key: "Anthropic didn't accept the API key. Check it under Connect Claude.",
+  no_credit: "The API account has no credit left. Add some under Billing at console.anthropic.com.",
+  api_unreachable: "Couldn't reach Anthropic from this page. Check the internet connection, or open the Claude version instead.",
+  max_tokens: "Claude's answer was too long and got cut off. Ask for fewer bars at a time."
 };
 function applyReply(r) {
   if (!r || typeof r !== "object" || Array.isArray(r)) throw new Error("bad");
@@ -1348,8 +1540,8 @@ function answer(answers, note) {
 }
 async function run() {
   save(); renderLog();
-  const sample = await samplePromise;
-  if (!sample || sampleOff) { thread = null; log.push({who: "err", text: "Requests to Claude work when this page is open in Claude. You can still click a bar and type notes."}); save(); renderLog(); return; }
+  const sample = await getClaude();
+  if (!sample) { thread = null; log.push({who: "err", text: "Claude isn't connected yet. Press “Connect Claude” below to see how. You can still click a bar and type notes."}); save(); renderLog(); showConnect("This needs Claude."); return; }
   const mayAsk = $("askFirst").checked && thread.rounds.length < 2;
   ctl = new AbortController(); setBusy(true); $("status").textContent = "Thinking…";
   try {
@@ -1368,7 +1560,7 @@ async function run() {
     thread = null;
     const code = e && e.code;
     if (code !== "cancelled") {
-      if (["not_granted", "sampling_disabled", "not_declared", "capability_disabled", "capability_removed"].includes(code)) sampleOff = true;
+      if (["not_granted", "sampling_disabled", "not_declared", "capability_disabled", "capability_removed"].includes(code)) { sampleOff = true; connState(); }
       log.push({who: "err", text: ERR[code] || (e instanceof Error ? "Claude's answer had something the editor couldn't use. Try again." : ERR.upstream_error)});
     } else log.push({who: "err", text: "Stopped."});
   } finally { ctl = null; setBusy(false); $("status").textContent = ""; save(); renderLog(); }
@@ -1538,16 +1730,73 @@ function playPiano(m, t, d, v) {
   [-7, 0, 7].forEach(dt => osc("triangle", f, t, end + 2.6, lp, dt)); const sp = actx.createGain(); sp.gain.value = 0.25; sp.connect(lp); osc("sine", f * 3, t, end + 2.6, sp);
   g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v * 0.9, t + Math.min(0.7, d * 0.6 + 0.1)); g.gain.setTargetAtTime(0, end, 0.7);
 }
+/* voice sounds: name, General MIDI program (0-based) */
+const VOICE_SOUNDS = {
+  aah: {name: "Choir aahs", gm: 52}, ooh: {name: "Choir oohs", gm: 53}, hum: {name: "Humming", gm: 85},
+  bright: {name: "Bright choir (ee)", gm: 54}, pad: {name: "Choir pad", gm: 91},
+  strings: {name: "Strings", gm: 48}, tone: {name: "Clear tone (learning)", gm: 73}
+};
+/* a gentle vibrato that fades in, shared by a voice's oscillators */
+function vibrato(f, t, end, depth, rate = 5.3, delay = 0.45) {
+  const lfo = actx.createOscillator(), lg = actx.createGain(); lfo.frequency.value = rate;
+  lg.gain.setValueAtTime(0, t); lg.gain.linearRampToValueAtTime(f * depth, t + delay); lfo.connect(lg); lfo.start(t); lfo.stop(end); return lg;
+}
+function voiceOsc(type, f, t, stop, dest, detune, vib) { const o = osc(type, f, t, stop, dest, detune); if (vib) vib.connect(o.frequency); return o; }
+function filt(type, f, q, gain = 0) { const b = actx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; b.gain.value = gain; return b; }
+const noiseBufs = new WeakMap();
+function noiseBuf() {
+  let b = noiseBufs.get(actx); if (b) return b;
+  b = actx.createBuffer(1, actx.sampleRate * 2, actx.sampleRate); const d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  noiseBufs.set(actx, b); return b;
+}
 function playVoice(m, t, d, v) {
-  const f = freq(m), g = actx.createGain(), lp = actx.createBiquadFilter(), pk = actx.createBiquadFilter();
-  lp.type = "lowpass"; lp.frequency.value = Math.min(2600, f * 5); lp.Q.value = 0.4;
-  pk.type = "peaking"; pk.frequency.value = 900; pk.Q.value = 1.4; pk.gain.value = 5;
-  lp.connect(pk); pk.connect(g); out(g);
-  const lfo = actx.createOscillator(), lg = actx.createGain(); lfo.frequency.value = 5.3; lg.gain.setValueAtTime(0, t); lg.gain.linearRampToValueAtTime(f * 0.007, t + 0.45); lfo.connect(lg);
-  const os = [-6, 6].map(dt => { const o = actx.createOscillator(); o.type = "sawtooth"; o.frequency.value = f; o.detune.value = dt; lg.connect(o.frequency); o.connect(lp); return o; });
-  const end = t + d;
-  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + 0.09); g.gain.setTargetAtTime(0, end - 0.02, 0.08);
-  [...os, lfo].forEach(o => { o.start(t); o.stop(end + 0.6); });
+  const f = freq(m), end = t + d, kind = (score && score.voiceSound) || "aah", g = actx.createGain(); out(g);
+  const env = (att, lvl, rel) => { g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v * lvl, t + att); g.gain.setValueAtTime(v * lvl, Math.max(t + att, end - 0.02)); g.gain.setTargetAtTime(0, Math.max(t + att, end - 0.02), rel); };
+  if (kind === "aah") { /* the original soft "aah" */
+    const lp = filt("lowpass", Math.min(2600, f * 5), 0.4), pk = filt("peaking", 900, 1.4, 5); lp.connect(pk); pk.connect(g);
+    const vib = vibrato(f, t, end + 0.6, 0.007);
+    [-6, 6].forEach(dt => voiceOsc("sawtooth", f, t, end + 0.6, lp, dt, vib));
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + 0.09); g.gain.setTargetAtTime(0, end - 0.02, 0.08);
+    return;
+  }
+  if (kind === "ooh") { /* rounded "ooh": soft wave, low formants */
+    const lp = filt("lowpass", Math.min(1500, f * 3), 0.7), f1 = filt("peaking", 350, 2, 6), f2 = filt("peaking", 800, 3, 3); lp.connect(f1); f1.connect(f2); f2.connect(g);
+    const vib = vibrato(f, t, end + 0.6, 0.006);
+    [-5, 5].forEach(dt => voiceOsc("triangle", f, t, end + 0.6, lp, dt, vib));
+    env(0.14, 0.7, 0.12); return;
+  }
+  if (kind === "hum") { /* closed-mouth "mmm": nearly pure, a little nasal buzz */
+    const lp = filt("lowpass", Math.min(1000, f * 2.5), 0.5), nas = filt("peaking", 250, 1.5, 4); lp.connect(nas); nas.connect(g);
+    const vib = vibrato(f, t, end + 0.6, 0.004, 5);
+    [[1, 1], [2, 0.35], [3, 0.12]].forEach(([h, a]) => { const pg = actx.createGain(); pg.gain.value = a; pg.connect(lp); voiceOsc("sine", f * h, t, end + 0.6, pg, 0, vib); });
+    env(0.16, 0.78, 0.12); return;
+  }
+  if (kind === "bright") { /* forward "ee": formant peaks plus a touch of breath */
+    const sum = actx.createGain(); sum.gain.value = 1; sum.connect(g);
+    const vib = vibrato(f, t, end + 0.6, 0.008, 5.6, 0.35);
+    const src = actx.createGain(); [-8, 0, 8].forEach(dt => voiceOsc("sawtooth", f, t, end + 0.6, src, dt, vib));
+    [[300, 4, 1], [2300, 9, 0.55], [3000, 11, 0.3]].forEach(([fq, q, a]) => { const bp = filt("bandpass", fq, q), ag = actx.createGain(); ag.gain.value = a * 3; src.connect(bp); bp.connect(ag); ag.connect(sum); });
+    const body = filt("lowpass", Math.min(1200, f * 2), 0.5), bg = actx.createGain(); bg.gain.value = 0.35; src.connect(body); body.connect(bg); bg.connect(sum);
+    const n = actx.createBufferSource(); n.buffer = noiseBuf(); n.loop = true; const nb = filt("bandpass", 2600, 1.2), ng = actx.createGain(); ng.gain.value = 0.05; n.connect(nb); nb.connect(ng); ng.connect(sum); n.start(t); n.stop(end + 0.6);
+    env(0.08, 0.82, 0.1); return;
+  }
+  if (kind === "pad") { /* slow swell, long glassy release */
+    const lp = filt("lowpass", Math.min(2200, f * 3), 1), pk = filt("peaking", 750, 1.2, 4); lp.connect(pk); pk.connect(g);
+    const vib = vibrato(f, t, end + 3.5, 0.004, 4.6, 1);
+    [-11, 0, 11].forEach(dt => voiceOsc("sawtooth", f, t, end + 3.5, lp, dt, vib));
+    const sh = actx.createGain(); sh.gain.value = 0.18; sh.connect(g); voiceOsc("sine", f * 2, t, end + 3.5, sh, 3, vib);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v * 0.66, t + Math.min(0.8, d * 0.6 + 0.15)); g.gain.setTargetAtTime(0, end, 0.9);
+    return;
+  }
+  if (kind === "strings") { /* bowed ensemble */
+    const lp = filt("lowpass", Math.min(6000, f * 6), 0.6), hp = filt("highpass", f * 0.7, 0.5); lp.connect(hp); hp.connect(g);
+    const vib = vibrato(f, t, end + 0.8, 0.005, 5.8, 0.3);
+    [-9, -3, 4, 10].forEach(dt => voiceOsc("sawtooth", f, t, end + 0.8, lp, dt, vib));
+    env(0.12, 0.78, 0.16); return;
+  }
+  /* clear tone: plain and steady, easy to hear the pitch when learning a part */
+  [[1, 1], [2, 0.12]].forEach(([h, a]) => { const pg = actx.createGain(); pg.gain.value = a; pg.connect(g); osc("sine", f * h, t, end + 0.5, pg); });
+  env(0.03, 1.15, 0.05);
 }
 function buildEvents(s) {
   const bq = barQ(s), ev = [];
@@ -1767,7 +2016,7 @@ function musicXML(s) {
   s.parts.forEach(p => {
     const pianoProg = PIANO_SOUNDS[s.pianoSound || "grand"].gm + 1;
     if (p.kind === "piano" && pianos.length === 2) { if (p === pianos[0]) groups.push({id: "P_PIANO", name: "Piano", staves: pianos, program: pianoProg}); }
-    else groups.push({id: "P_" + p.id.replace(/\W/g, ""), name: p.name, staves: [p], program: p.kind === "piano" ? pianoProg : 53});
+    else groups.push({id: "P_" + p.id.replace(/\W/g, ""), name: p.name, staves: [p], program: p.kind === "piano" ? pianoProg : VOICE_SOUNDS[s.voiceSound || "aah"].gm + 1});
   });
   let xml = `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">\n<score-partwise version="4.0">\n<work><work-title>${esc(s.title)}</work-title></work>\n<identification><encoding><software>Choir Score Writer</software></encoding></identification>\n<part-list>\n`;
   groups.forEach((g, gi) => { xml += `<score-part id="${g.id}"><part-name>${esc(g.name)}</part-name><score-instrument id="${g.id}-I1"><instrument-name>${esc(g.name)}</instrument-name></score-instrument><midi-instrument id="${g.id}-I1"><midi-channel>${gi % 15 + 1 + (gi % 15 >= 9 ? 1 : 0)}</midi-channel><midi-program>${g.program}</midi-program></midi-instrument></score-part>\n`; });
@@ -1839,7 +2088,7 @@ function midiFile(s) {
   s.parts.forEach((p, i) => {
     let ch = i % 15; if (ch >= 9) ch++;
     const name = str(p.name);
-    const evs = [{t: 0, o: 0, b: [0xFF, 0x03, ...vlq(name.length), ...name]}, {t: 0, o: 0, b: [0xC0 | ch, p.kind === "piano" ? PIANO_SOUNDS[s.pianoSound || "grand"].gm : 52]}];
+    const evs = [{t: 0, o: 0, b: [0xFF, 0x03, ...vlq(name.length), ...name]}, {t: 0, o: 0, b: [0xC0 | ch, p.kind === "piano" ? PIANO_SOUNDS[s.pianoSound || "grand"].gm : VOICE_SOUNDS[s.voiceSound || "aah"].gm]}];
     all.filter(e => e.pid === p.id).forEach(e => {
       const a = Math.round(e.t * PPQ), z = Math.round((e.t + e.d) * PPQ) - 1;
       evs.push({t: a, o: 2, b: [0x90 | ch, e.m, p.kind === "piano" ? 80 : 90]}, {t: Math.max(a + 1, z), o: 1, b: [0x80 | ch, e.m, 0]});
@@ -2005,7 +2254,7 @@ function parseMidi(bytes) {
   const str = (o, n) => String.fromCharCode(...bytes.subarray(o, o + n));
   if (str(0, 4) !== "MThd") throw new Error("This isn't a MIDI file.");
   const fmt = dv.getUint16(8), ntr = dv.getUint16(10), divw = dv.getUint16(12), ppq = divw & 0x8000 ? 480 : divw;
-  let p = 8 + dv.getUint32(4), tempo = null, ts = null, key = null; const groups = {};
+  let p = 8 + dv.getUint32(4), tempo = null, ts = null, key = null; const groups = {}, lyrics = {};
   for (let tr = 0; tr < ntr && p < bytes.length; tr++) {
     if (str(p, 4) !== "MTrk") break;
     const len = dv.getUint32(p + 4), end = p + 8 + len; let i = p + 8, tick = 0, run = 0, tname = "";
@@ -2019,11 +2268,12 @@ function parseMidi(bytes) {
         else if (ty === 0x58 && !ts) ts = d[0] + "/" + Math.pow(2, d[1]);
         else if (ty === 0x59 && !key) key = keyName((d[0] << 24) >> 24, d[1] === 1);
         else if (ty === 0x03 && !tname) tname = new TextDecoder().decode(d).trim();
+        else if (ty === 0x05) { const w = new TextDecoder().decode(d).replace(/[\r\n\/\\]/g, "").trim(); if (w) (lyrics[tr] ||= []).push({t: tick / ppq, w}); }
         continue; }
       if (st === 0xF0 || st === 0xF7) { i += vlq(); continue; }
       const type = st & 0xF0, ch = st & 15, a = bytes[i++], b = (type === 0xC0 || type === 0xD0) ? 0 : bytes[i++];
       const gk = fmt === 0 ? "c" + ch : "t" + tr;
-      const g = groups[gk] ||= {name: "", notes: [], ch, program: null};
+      const g = groups[gk] ||= {name: "", notes: [], ch, program: null, tr};
       if (!g.name && tname) g.name = tname;
       if (type === 0xC0 && g.program == null) g.program = a;
       if (ch === 9) continue;
@@ -2033,9 +2283,12 @@ function parseMidi(bytes) {
     Object.values(groups).forEach(g => { if (!g.name && tname) g.name = tname; });
     p = end;
   }
-  return {tempo: tempo || 120, time: ts && /^\d{1,2}\/(2|4|8|16)$/.test(ts) ? ts : "4/4", key: key || "C", groups: Object.values(groups).filter(g => g.notes.length)};
+  /* lyrics belong to the track they're in (format 0: the first part with notes) */
+  const withNotes = Object.values(groups).filter(g => g.notes.length);
+  Object.entries(lyrics).forEach(([tr, ls]) => { const g = withNotes.find(g => fmt !== 0 ? g.tr === +tr : true); if (g) g.lyrics = (g.lyrics || []).concat(ls); });
+  return {tempo: tempo || 120, time: ts && /^\d{1,2}\/(2|4|8|16)$/.test(ts) ? ts : "4/4", key, groups: withNotes};
 }
-function notesToTimeline(notes, grid = 0.25) {
+function notesToTimeline(notes, grid = 0.25, merge = false) {
   const qz = x => Math.round(x / grid) * grid;
   /* 1. notes struck together (within about a 32nd) are a chord; anything else is a separate note */
   const sorted = notes.slice().sort((a, b) => a.t - b.t), groups = [];
@@ -2047,25 +2300,74 @@ function notesToTimeline(notes, grid = 0.25) {
   /* 2. snap each to the grid; if two land on the same spot, the later one moves to the next free spot */
   const evs = []; let last = -Infinity;
   groups.forEach(g => {
-    let t = qz(g.t0); if (t <= last + 1e-9) t = last + grid;
+    let t = qz(g.t0);
+    if (t <= last + 1e-9 && merge) { const e = evs[evs.length - 1]; g.ms.forEach(m => { if (!e.pitches.includes(m)) e.pitches.push(m); }); return; } /* imports: join it to the chord there instead of pushing everything later */
+    if (t <= last + 1e-9) t = last + grid;
     evs.push({t, d: Math.max(grid, qz(g.end) - t), pitches: g.ms}); last = t;
   });
   evs.forEach((e, i) => { if (evs[i + 1]) e.d = Math.min(e.d, evs[i + 1].t - e.t); });
   return evs.filter(e => e.d > 0);
 }
+/* key from the notes (Krumhansl-Kessler profiles), for files without a key signature */
+function guessKey(groups) {
+  const w = new Array(12).fill(0); groups.forEach(g => g.notes.forEach(n => w[n.m % 12] += Math.min(n.d, 4)));
+  const MAJ = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88], MIN = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+  const corr = (prof, r) => { const xs = w, ys = xs.map((_, i) => prof[(i - r + 12) % 12]), mx = xs.reduce((a, b) => a + b) / 12, my = ys.reduce((a, b) => a + b) / 12;
+    let n = 0, dx = 0, dy = 0; for (let i = 0; i < 12; i++) { n += (xs[i] - mx) * (ys[i] - my); dx += (xs[i] - mx) ** 2; dy += (ys[i] - my) ** 2; } return n / Math.sqrt(dx * dy || 1); };
+  const NAMES = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"], MNAMES = ["Cm", "C#m", "Dm", "Ebm", "Em", "Fm", "F#m", "Gm", "G#m", "Am", "Bbm", "Bm"];
+  let best = "C", bv = -2;
+  for (let r = 0; r < 12; r++) { [[MAJ, NAMES[r]], [MIN, MNAMES[r]]].forEach(([prof, k]) => { const v = corr(prof, r); if (v > bv && KEYS.includes(k)) { bv = v; best = k; } }); }
+  return best;
+}
+/* the coarsest grid that the notes actually sit on */
+function bestGrid(notes) {
+  const fit = g => notes.filter(n => Math.abs(n.t / g - Math.round(n.t / g)) * g < Math.min(0.07, g * 0.2)).length / notes.length;
+  if (fit(0.5) >= 0.94) return 0.5;
+  if (fit(0.25) >= 0.94 || fit(0.125) < 0.94) return 0.25; /* played (not typed-in) timing reads best on semiquavers */
+  return 0.125;
+}
+/* staccato and slightly early releases are written as full notes, as a player would read them */
+function legato(notes) {
+  const ons = [...new Set(notes.map(n => Math.round(n.t * 32) / 32))].sort((a, b) => a - b);
+  return notes.map(n => { const nx = ons.find(o => o > n.t + 0.06); if (nx == null) return n; const gap = nx - (n.t + n.d); return gap > 0 && gap <= Math.min(0.5, 0.4 * (nx - n.t)) ? {...n, d: nx - n.t} : n; });
+}
+const VOICE_NAME = /sop|alto|^alt|ten(or)?\b|^bass(es)?\b|^bari|mezzo|contr|choir|chorus|choral|voice|vocal|vox|aah|ooh|^s\d?$|^a\d?$|^t\d?$|^b\d?$/i;
 function importMidi(bytes, title) {
-  const mid = parseMidi(bytes), s = {title, tempo: mid.tempo, time: mid.time, key: mid.key, parts: [], bars: {}, nbars: 1};
+  const mid = parseMidi(bytes), s = {title, tempo: mid.tempo, time: mid.time, key: "C", parts: [], bars: {}, nbars: 1};
+  /* drum kit (channel 10) is skipped while reading; skip percussion and sound effects too (GM 113 and up) */
+  let groups = mid.groups.filter(g => !(g.program != null && g.program >= 112 && !VOICE_NAME.test(g.name)));
+  if (!groups.length) groups = mid.groups;
+  if (groups.length > 12) { const keep = new Set(groups.slice().sort((a, b) => b.notes.length - a.notes.length).slice(0, 12)); groups = groups.filter(g => keep.has(g)); }
+  s.key = mid.key || guessKey(groups);
   const bq = barQ(s), used = new Set();
-  mid.groups.slice(0, 10).forEach((g, gi) => {
-    const tl = notesToTimeline(g.notes); if (!tl.length) return;
-    const avg = g.notes.reduce((a, n) => a + n.m, 0) / g.notes.length, chordal = tl.some(e => e.pitches.length > 1);
-    const name = g.name || `Part ${gi + 1}`, piano = chordal || (g.program != null && g.program < 8) || /piano|keys/i.test(name);
-    const id = partIdFor(name, used);
-    if (piano && !s.pianoSound) s.pianoSound = Object.keys(PIANO_SOUNDS).find(k => PIANO_SOUNDS[k].gm === g.program);
-    s.parts.push({id, name, clef: avg < 55 ? "bass" : (!piano && avg < 62 && /ten/i.test(name)) ? "treble8vb" : "treble", kind: piano ? "piano" : "voice"});
-    s.bars[id] = timelineToBars(tl, bq, 0);
-    s.nbars = Math.max(s.nbars, s.bars[id].length);
-  });
+  spellKey = s.key;
+  try {
+    groups.forEach((g, gi) => {
+      const name = (g.name || `Part ${gi + 1}`).slice(0, 40);
+      const voice = VOICE_NAME.test(name) && !(g.program >= 32 && g.program <= 39) || (g.program >= 52 && g.program <= 54);
+      const notes = legato(g.notes), grid = bestGrid(notes);
+      const chordal = notesToTimeline(notes, grid).some(e => e.pitches.length > 1); /* real chords only, not fast notes joined on the grid */
+      const piano = !voice && (chordal || (g.program != null && g.program < 8) || /piano|keys|organ|pno/i.test(name));
+      if (piano && !s.pianoSound) s.pianoSound = Object.keys(PIANO_SOUNDS).find(k => PIANO_SOUNDS[k].gm === g.program);
+      if (voice && !s.voiceSound) s.voiceSound = Object.keys(VOICE_SOUNDS).find(k => VOICE_SOUNDS[k].gm === g.program);
+      const lo = notes.filter(n => n.m < 55).length, hi = notes.filter(n => n.m >= 60).length;
+      /* a part that uses both the treble and bass ranges a lot goes on two staves, split at middle C, like a piano part */
+      const split = !voice && lo >= notes.length * 0.15 && hi >= notes.length * 0.15;
+      const staves = split ? [[name + " RH", "treble", notes.filter(n => n.m >= 60)], [name + " LH", "bass", notes.filter(n => n.m < 60)]] : [[name, null, notes]];
+      const pair = split && !used.has("PR") && !used.has("PL"); /* the first two-stave part gets the usual piano ids */
+      staves.forEach(([nm, clef, ns], si) => {
+        if (!ns.length) return;
+        const tl = notesToTimeline(ns, grid, true);
+        (g.lyrics || []).forEach(l => { const e = tl.find(e => Math.abs(e.t - l.t) <= grid / 2 + 0.01); if (e && !e.lyric && si === 0) e.lyric = l.w.replace(/\s+/g, "_"); });
+        const avg = ns.reduce((a, n) => a + n.m, 0) / ns.length;
+        const id = pair ? (si === 0 ? "PR" : "PL") : partIdFor(nm, used); used.add(id);
+        s.parts.push({id, name: nm, clef: clef || (avg < 55 ? "bass" : (voice && avg < 63 && /ten|^t\d?$/i.test(nm)) ? "treble8vb" : "treble"), kind: voice ? "voice" : (piano || split) ? "piano" : "voice"});
+        s.bars[id] = timelineToBars(tl, bq, 0);
+        s.nbars = Math.max(s.nbars, s.bars[id].length);
+      });
+    });
+  } finally { spellKey = null; }
+  s.parts.forEach(p => { while (s.bars[p.id].length < s.nbars) s.bars[p.id].push(""); });
   s.parts.sort((a, b) => (a.kind === "piano") - (b.kind === "piano"));
   if (!s.parts.length) throw new Error("No notes were found in that MIDI file.");
   return s;
@@ -2180,14 +2482,14 @@ REPLY
 Every part listed must have the same number of bars on this page (use "" for a bar of rest).${first ? " Use the printed title, tempo (♩ = number, or a sensible number for a word like Andante), time signature and key signature." : ""}`;
 }
 async function openScorePicture(f, bytes, title, ext) {
-  const sample = await samplePromise;
-  if (!sample || sampleOff) throw new Error("Reading a PDF or picture of a score needs Claude, so it only works in the Claude version of this app. MIDI, MusicXML and .json files open everywhere.");
+  const sample = await getClaude();
+  if (!sample) { showConnect("Reading a PDF or picture of a score needs Claude."); throw new Error("Reading a PDF or picture of a score needs Claude. Connect Claude, then open the file again. MIDI, MusicXML and .json files open without it."); }
   const lim = await sample.limits().catch(() => null);
   if (!lim || !lim.images) throw new Error("This view can't send pictures to Claude, so the score can't be read here.");
   if (ctl) throw new Error("Wait for Claude to finish the current request first.");
   ctl = new AbortController(); setBusy(true);
   const MAXP = 12;
-  const s = {title, tempo: 90, time: "4/4", key: "C", parts: [], bars: {}, nbars: 0, pianoSound: score.pianoSound};
+  const s = {title, tempo: 90, time: "4/4", key: "C", parts: [], bars: {}, nbars: 0, pianoSound: score.pianoSound, voiceSound: score.voiceSound};
   const notes = []; let read = 0, total = 1;
   log.push({who: "you", text: `Read the score “${f.name}”`}); renderLog();
   try {
