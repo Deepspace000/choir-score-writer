@@ -8,6 +8,8 @@ A one-page app for writing choral music: SATB and piano. Type what you want in p
 - Playback with seven piano sounds and soft choir voices; mute parts to make rehearsal tracks.
 - Save as project (.json), MusicXML, MIDI, WAV or MP3. Open .json, MIDI, MusicXML/.mxl, or a WAV/MP3 of a single melody.
 
+Play with it on the web: https://deepspace000.github.io/choir-score-writer/ (there, the editing, playback and file features work; typed requests to Claude need the Claude artifact version).
+
 ## Running it
 
 `index.html` is the whole app. The written requests to Claude work only when the page is open as a Claude artifact, because they use the artifact's `sample` capability. Everything else (editing, playback, saving and opening files) also works when the file is served from any web server:
