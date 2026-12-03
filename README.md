@@ -1,0 +1,19 @@
+# Choir Score Writer
+
+A one-page app for writing choral music: SATB and piano. Type what you want in plain words, such as "8 bars of a choral intro, outlining a melody" or "16 bars of a blues piano part in F". Claude writes it into the score, and asks questions first when something is missing.
+
+- Score drawn with VexFlow, with lyrics, dynamics, ties, triplets and a tenor clef with the 8 below.
+- Drag notes to change them; note input mode (click on a staff, or type A–G).
+- Select bars, then copy, paste, insert, clear or delete them.
+- Playback with seven piano sounds and soft choir voices; mute parts to make rehearsal tracks.
+- Save as project (.json), MusicXML, MIDI, WAV or MP3. Open .json, MIDI, MusicXML/.mxl, or a WAV/MP3 of a single melody.
+
+## Running it
+
+`index.html` is the whole app. The written requests to Claude work only when the page is open as a Claude artifact, because they use the artifact's `sample` capability. Everything else (editing, playback, saving and opening files) also works when the file is served from any web server:
+
+```
+python -m http.server 8083
+```
+
+Then open http://localhost:8083/.

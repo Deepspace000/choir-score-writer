@@ -1,0 +1,1674 @@
+<title>Choir Score Writer</title>
+<meta charset="utf-8">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: score paper on the left, request panel on the right; stacked on phones with the request box first. */
+:root {
+  --bg: #EDF0F4; --surface: #FFFFFF; --ink: #17202C; --muted: #5A6576; --line: #D3D9E2;
+  --accent: #2A44A6; --accent-ink: #FFFFFF; --accent-soft: #DFE5F8; --warn: #B0222E; --warn-soft: #FBE3E5;
+  --paper: #FDFDFB; --paper-edge: #D9DCE2; --play: rgba(42,68,166,.13); --pick: rgba(42,68,166,.08);
+  --f-display: "Bricolage Grotesque", "Instrument Sans", system-ui, sans-serif;
+  --f-body: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #11151C; --surface: #19202A; --ink: #E5E9F0; --muted: #9AA4B4; --line: #2B3441;
+  --accent: #93A6F2; --accent-ink: #0D1224; --accent-soft: #222C4A; --warn: #FF8590; --warn-soft: #3A1E23;
+  --paper: #ECEBE6; --paper-edge: #3A4250; --play: rgba(42,68,166,.18); --pick: rgba(42,68,166,.1); color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #11151C; --surface: #19202A; --ink: #E5E9F0; --muted: #9AA4B4; --line: #2B3441;
+  --accent: #93A6F2; --accent-ink: #0D1224; --accent-soft: #222C4A; --warn: #FF8590; --warn-soft: #3A1E23;
+  --paper: #ECEBE6; --paper-edge: #3A4250; --play: rgba(42,68,166,.18); --pick: rgba(42,68,166,.1); color-scheme: dark }
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 14px; line-height: 1.45 }
+.wrap { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 14px 28px; max-width: 1500px; margin: 0 auto; display: grid; gap: 14px }
+button, select, input, textarea { font: inherit; color: inherit }
+button { cursor: pointer }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+
+/* top bar */
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px }
+.brand { font-family: var(--f-display); font-weight: 700; font-size: 19px; letter-spacing: -.01em; margin: 0; white-space: nowrap }
+.brand span { color: var(--accent) }
+.meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex: 1 1 420px; min-width: 0 }
+.field { display: flex; align-items: center; gap: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px }
+.field label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted) }
+.field input, .field select { border: 0; background: transparent; padding: 3px 0; min-width: 0 }
+.field.title { flex: 1 1 200px } .field.title input { width: 100%; font-weight: 600 }
+.field input[type=number] { width: 52px; font-variant-numeric: tabular-nums }
+.tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center }
+.btn { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 6px 12px; font-weight: 500 }
+.btn:hover { border-color: var(--accent) }
+.btn:disabled { opacity: .45; cursor: default }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600 }
+.btn.small { padding: 3px 9px; font-size: 13px }
+.btn.warn { color: var(--warn) }
+.menu { position: relative }
+.menu summary { list-style: none } .menu summary::-webkit-details-marker { display: none }
+.menu .pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 6px; display: grid; gap: 2px; width: 260px; box-shadow: 0 10px 30px rgba(0,0,0,.18) }
+.menu .pop button { text-align: left; border: 0; background: transparent; padding: 8px 10px; border-radius: 6px }
+.menu .pop button:hover { background: var(--accent-soft) }
+.menu .pop small { display: block; color: var(--muted); font-size: 12px }
+.menu .pop .note { padding: 8px 10px; color: var(--muted); font-size: 12px }
+
+/* main grid */
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; align-items: start }
+.score { min-width: 0; display: grid; gap: 10px }
+.strip { display: flex; flex-wrap: wrap; gap: 6px; align-items: center }
+.strip .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-right: 2px }
+.chip { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 3px 10px; font-size: 13px }
+.chip[aria-pressed="false"] { opacity: .5; text-decoration: line-through }
+.issues { background: var(--warn-soft); color: var(--warn); border-radius: 10px; padding: 10px 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.issues p { margin: 0; flex: 1 1 260px; min-width: 0 }
+.paper { background: var(--paper); border: 1px solid var(--paper-edge); border-radius: 4px; padding: 18px 14px 24px; box-shadow: 0 1px 0 var(--paper-edge), 0 8px 24px rgba(20,30,50,.08); overflow: hidden }
+.sheet { position: relative }
+.sheet svg { display: block }
+.sheet { touch-action: pan-y; user-select: none; -webkit-user-select: none }
+.sheet.input { cursor: crosshair }
+.hit { position: absolute; border-radius: 3px; pointer-events: none; border: 1px solid transparent }
+.hit.sel { background: rgba(42,68,166,.09); border-color: rgba(42,68,166,.55) }
+.nsel { position: absolute; pointer-events: none; border: 2px solid #2A44A6; border-radius: 6px; background: rgba(42,68,166,.08) }
+.ghost { position: absolute; pointer-events: none; width: 13px; height: 10px; border-radius: 50%; background: #2A44A6; transform: translate(-50%, -50%) rotate(-20deg); opacity: .85 }
+.ghost-lbl { position: absolute; pointer-events: none; transform: translate(10px, -150%); background: #2A44A6; color: #fff; font: 600 12px var(--f-body); padding: 1px 6px; border-radius: 4px; white-space: nowrap }
+.swap-target { position: absolute; pointer-events: none; border: 2px dashed #2A44A6; border-radius: 6px }
+.tools2 { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px }
+.tools2 .grp { display: flex; flex-wrap: wrap; gap: 4px; align-items: center }
+.tools2 .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-right: 4px }
+.tb { border: 1px solid var(--line); background: var(--bg); border-radius: 6px; min-width: 32px; height: 32px; padding: 0 8px; font-size: 14px; display: inline-grid; place-items: center }
+.tb:hover:not(:disabled) { border-color: var(--accent) }
+.tb:disabled { opacity: .4; cursor: default }
+.tb[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent) }
+.tb .glyph { font-family: "Noto Music", "Segoe UI Symbol", "Bravura Text", serif; font-size: 20px; line-height: 1 }
+.selinfo { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums }
+.hit.bad { background: rgba(176,34,46,.10); border-color: rgba(176,34,46,.5) }
+.hit.playing { background: var(--play) }
+.hint { color: var(--muted); font-size: 12.5px; margin: 0 }
+
+/* request panel */
+.ask { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 12px); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; max-height: calc(100vh - 40px); min-width: 0 }
+.ask h2 { font-family: var(--f-display); font-size: 16px; margin: 0; padding: 14px 16px 8px; text-wrap: balance }
+.log { overflow-y: auto; padding: 4px 16px 10px; display: grid; gap: 10px; align-content: start; min-height: 120px }
+.msg { padding: 9px 11px; border-radius: 10px; font-size: 13.5px; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap }
+.msg.you { background: var(--accent-soft); justify-self: end; max-width: 92% }
+.msg.claude { border: 1px solid var(--line); max-width: 96% }
+.msg.err { color: var(--warn); border: 1px solid var(--warn); }
+.msg .tag { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 2px; white-space: normal }
+.compose { border-top: 1px solid var(--line); padding: 12px 16px 14px; display: grid; gap: 8px }
+.compose textarea { width: 100%; min-height: 96px; resize: vertical; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--bg) }
+.examples { display: flex; flex-wrap: wrap; gap: 5px }
+.examples button { border: 1px dashed var(--line); background: transparent; border-radius: 999px; padding: 2px 9px; font-size: 12px; color: var(--muted) }
+.examples button:hover { color: var(--ink); border-color: var(--accent) }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.row .grow { flex: 1 }
+.toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer }
+.toggle input { accent-color: var(--accent); width: 15px; height: 15px }
+.qcard { display: grid; gap: 12px; margin-top: 10px; white-space: normal }
+.qcard .q { display: grid; gap: 6px }
+.qcard label { font-weight: 600; color: var(--ink) }
+.qcard input { width: 100%; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: var(--bg) }
+.choices { display: flex; flex-wrap: wrap; gap: 5px }
+.choices button { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 3px 10px; font-size: 12.5px }
+.choices button:hover { border-color: var(--accent) }
+.choices button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink) }
+.qhint { font-size: 12px; color: var(--muted); flex: 1 1 140px }
+.status { font-size: 12.5px; color: var(--muted); min-height: 1.3em }
+.row select { border: 1px solid var(--line); border-radius: 8px; padding: 5px 6px; background: var(--surface) }
+
+/* bar editor */
+.editor { position: fixed; z-index: 30; right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); width: min(560px, calc(100vw - 32px)); max-height: 75vh; overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 16px 48px rgba(0,0,0,.28); padding: 14px 16px; display: grid; gap: 10px }
+.editor h3 { margin: 0; font-family: var(--f-display); font-size: 16px; display: flex; align-items: center; gap: 8px }
+.rmark { display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 5px; border: 2px solid var(--ink); font-weight: 700; font-size: 13px; border-radius: 2px; font-variant-numeric: tabular-nums }
+.erow { display: grid; grid-template-columns: 74px minmax(0,1fr); gap: 4px 8px; align-items: start }
+.erow label { font-size: 12.5px; color: var(--muted); padding-top: 7px }
+.erow select { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: var(--bg) }
+.erow input { width: 100%; font-family: var(--f-mono); font-size: 13px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: var(--bg) }
+.erow .why { grid-column: 2; color: var(--warn); font-size: 12px }
+details.help { font-size: 12.5px; color: var(--muted) }
+details.help summary { cursor: pointer; color: var(--ink) }
+details.help code { font-family: var(--f-mono); font-size: 12px; color: var(--ink) }
+details.help ul { padding-left: 18px; margin: 6px 0 0 }
+
+@media (max-width: 900px) {
+  .layout { grid-template-columns: minmax(0, 1fr) }
+  .ask { position: static; max-height: none; order: -1 }
+  .log { max-height: 260px }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important } }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <h1 class="brand">Choir <span>Score</span> Writer</h1>
+    <div class="meta">
+      <div class="field title"><label for="mTitle">Title</label><input id="mTitle" maxlength="80"></div>
+      <div class="field"><label for="mTempo">♩=</label><input id="mTempo" type="number" min="20" max="240"></div>
+      <div class="field"><label for="mTime">Time</label><select id="mTime"></select></div>
+      <div class="field"><label for="mKey">Key</label><select id="mKey"></select></div>
+    </div>
+    <div class="tools">
+      <button class="btn primary" id="play" type="button">▶ Play</button>
+      <div class="field"><label for="fromBar">From bar</label><input id="fromBar" type="number" min="1" value="1"></div>
+      <button class="btn" id="undo" type="button" title="Undo">↶ Undo</button>
+      <button class="btn" id="redo" type="button" title="Redo">↷ Redo</button>
+      <details class="menu" id="fileMenu">
+        <summary class="btn">File ▾</summary>
+        <div class="pop">
+          <button type="button" id="imJson">Open a file…<small>.json, MIDI, MusicXML (.musicxml .xml .mxl), .zip, or a WAV/MP3 of a melody</small></button>
+          <button type="button" id="exJson">Save as project<small>.json, opens here again exactly</small></button>
+          <button type="button" id="exXml">Save as MusicXML<small>for MuseScore, Sibelius, Dorico (in a .zip)</small></button>
+          <button type="button" id="exMid">Save as MIDI<small>.mid in a .zip</small></button>
+          <button type="button" id="exWav">Save as WAV audio<small>.wav in a .zip; uses the parts switched on under Hear</small></button>
+          <button type="button" id="exMp3">Save as MP3 audio<small>.mp3 in a .zip; uses the parts switched on under Hear</small></button>
+          <button type="button" id="exAll">Save everything<small>.zip with project, MusicXML, MIDI and WAV</small></button>
+          <button type="button" id="exSvg">Save the score picture<small>.svg</small></button>
+          <button type="button" id="newPiece">New blank piece<small>SATB and piano, 8 empty bars (Undo brings this one back)</small></button>
+          <div class="note" id="dlNote" hidden>Downloads work when this page is open in Claude.</div>
+        </div>
+      </details>
+      <input type="file" id="fileIn" accept=".json,.mid,.midi,.musicxml,.xml,.mxl,.zip,.wav,.mp3,.m4a,.ogg,.flac,audio/*" hidden>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="score" aria-label="Score">
+      <div class="strip" id="mixer"></div>
+      <div class="issues" id="issues" hidden><p id="issuesText"></p><button class="btn small" type="button" id="fixIssues">Ask Claude to fix these</button></div>
+      <div class="tools2" role="toolbar" aria-label="Note and bar tools">
+        <div class="grp">
+          <button class="tb" type="button" id="tInput" aria-pressed="false" title="Note input (N)">✎ Note input</button>
+        </div>
+        <div class="grp" id="durGrp">
+          <span class="lbl">Length</span>
+          <button class="tb" type="button" data-dur="w" title="Semibreve (7)"><span class="glyph">𝅝</span></button>
+          <button class="tb" type="button" data-dur="h" title="Minim (6)"><span class="glyph">𝅗𝅥</span></button>
+          <button class="tb" type="button" data-dur="q" title="Crotchet (5)"><span class="glyph">♩</span></button>
+          <button class="tb" type="button" data-dur="8" title="Quaver (4)"><span class="glyph">♪</span></button>
+          <button class="tb" type="button" data-dur="16" title="Semiquaver (3)"><span class="glyph">𝅘𝅥𝅯</span></button>
+          <button class="tb" type="button" id="tDot" aria-pressed="false" title="Dotted (.)">•</button>
+          <button class="tb" type="button" id="tRest" aria-pressed="false" title="Rest (R)"><span class="glyph">𝄽</span></button>
+        </div>
+        <div class="grp">
+          <span class="lbl">Note</span>
+          <button class="tb" type="button" id="tSharp" title="Sharp (Up arrow raises a semitone)">♯</button>
+          <button class="tb" type="button" id="tFlat" title="Flat (Down arrow lowers a semitone)">♭</button>
+          <button class="tb" type="button" id="tNat" title="Natural">♮</button>
+          <button class="tb" type="button" id="tTie" title="Tie to the next note">⁀</button>
+          <button class="tb" type="button" id="tDelNote" title="Turn the note into a rest (Delete)">✕</button>
+        </div>
+        <div class="grp">
+          <span class="lbl">Bars</span>
+          <span class="selinfo" id="selInfo">None selected</span>
+          <button class="tb" type="button" id="bEdit" title="Type the notes of the first selected bar">Edit</button>
+          <button class="tb" type="button" id="bCopy" title="Copy (Ctrl+C)">Copy</button>
+          <button class="tb" type="button" id="bPaste" title="Paste over the selected bars (Ctrl+V)">Paste</button>
+          <button class="tb" type="button" id="bIns" title="Insert empty bars before the selection">Insert</button>
+          <button class="tb" type="button" id="bClear" title="Empty the selected bars">Clear</button>
+          <button class="tb" type="button" id="bDel" title="Delete the selected bars">Delete</button>
+          <button class="tb" type="button" id="bAdd" title="Add an empty bar at the end">+ Bar at end</button>
+        </div>
+      </div>
+      <div class="paper" id="paper"><div class="sheet" id="sheet"></div></div>
+      <p class="hint" id="hint">Click a bar to select it (Shift-click for several); double-click to type its notes. Drag a note up or down to change it, or onto another note to swap them. Parts can be muted with the buttons above the score.</p>
+    </section>
+
+    <aside class="ask" aria-label="Ask for music">
+      <h2>Describe what you want</h2>
+      <div class="log" id="log" aria-live="polite"></div>
+      <form class="compose" id="form">
+        <textarea id="req" placeholder="e.g. Add a soprano melody in bars 3–6 on the words ‘Gloria in excelsis Deo’, then harmonise it for alto, tenor and bass."></textarea>
+        <div class="examples" id="examples"></div>
+        <div class="row">
+          <label class="toggle"><input type="checkbox" id="askFirst" checked> Ask me questions first</label>
+          <select id="tier" aria-label="How carefully Claude writes">
+            <option value="default">Normal</option>
+            <option value="complex">Careful (slower)</option>
+          </select>
+          <span class="grow"></span>
+          <button class="btn" type="button" id="stop" hidden>Stop</button>
+          <button class="btn primary" type="submit" id="send">Write it</button>
+        </div>
+        <div class="status" id="status"></div>
+      </form>
+    </aside>
+  </main>
+</div>
+
+<div class="editor" id="audioPanel" hidden role="dialog" aria-labelledby="apTitle">
+  <h3 id="apTitle">Turn a recording into notes</h3>
+  <p class="hint" id="apInfo" style="margin:0"></p>
+  <div class="erow"><label for="apPart">Part</label><select id="apPart"></select></div>
+  <div class="erow"><label for="apBar">Start bar</label><input id="apBar" type="number" min="1" value="1"></div>
+  <div class="erow"><label for="apTempo">Tempo ♩=</label><input id="apTempo" type="number" min="20" max="240"></div>
+  <p class="hint" style="margin:0">Works best with one voice or instrument singing or playing a single line. Set the tempo to the speed of the recording.</p>
+  <div class="row">
+    <button class="btn primary" type="button" id="apGo">Write the notes</button>
+    <span class="grow"></span>
+    <button class="btn small" type="button" id="apClose">Cancel</button>
+  </div>
+</div>
+
+<div class="editor" id="editor" hidden role="dialog" aria-labelledby="edTitle">
+  <h3 id="edTitle"><span class="rmark" id="edNum">1</span> Bar notes</h3>
+  <div id="edRows" style="display:grid;gap:8px"></div>
+  <details class="help">
+    <summary>How to type notes</summary>
+    <ul>
+      <li><code>C5/q</code> note and length: <code>w</code> semibreve, <code>h</code> minim, <code>q</code> crotchet, <code>8</code> quaver, <code>16</code> semiquaver. Add <code>.</code> for a dot, <code>t</code> for a triplet.</li>
+      <li><code>C4+E4+G4/h</code> chord, <code>r/q</code> rest, <code>G4/h~</code> tie into the next note.</li>
+      <li><code>C5/q:Glo-</code> lyric syllable (end with <code>-</code> if the word goes on). <code>!mp</code> dynamic before a note.</li>
+      <li>C4 is middle C. Write sharps and flats every time: <code>F#4</code>, <code>Bb3</code>. An empty box is a bar's rest.</li>
+    </ul>
+  </details>
+  <div class="row">
+    <button class="btn primary" type="button" id="edApply">Apply</button>
+    <button class="btn" type="button" id="edAsk">Ask Claude about this bar</button>
+    <span class="grow"></span>
+    <button class="btn small" type="button" id="edIns">Insert bar before</button>
+    <button class="btn small warn" type="button" id="edDel">Delete bar</button>
+    <button class="btn small" type="button" id="edClose">Close</button>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/vexflow@4.2.3/build/cjs/vexflow.js"></script>
+<script>
+"use strict";
+const VF = window.Vex && Vex.Flow;
+const $ = (id) => document.getElementById(id);
+
+/* ---------- constants ---------- */
+const TIMES = ["2/4","3/4","4/4","5/4","6/8","9/8","12/8","2/2","3/2"];
+const KEYS = ["C","G","D","A","E","B","F#","F","Bb","Eb","Ab","Db","Gb","Am","Em","Bm","F#m","C#m","Dm","Gm","Cm","Fm","Bbm"];
+const FIFTHS = {C:0,G:1,D:2,A:3,E:4,B:5,"F#":6,"C#":7,F:-1,Bb:-2,Eb:-3,Ab:-4,Db:-5,Gb:-6,Cb:-7,
+  Am:0,Em:1,Bm:2,"F#m":3,"C#m":4,"G#m":5,"D#m":6,Dm:-1,Gm:-2,Cm:-3,Fm:-4,Bbm:-5,Ebm:-6};
+const BASEQ = {w:4,h:2,q:1,"8":0.5,"16":0.25,"32":0.125};
+const SEMI = {C:0,D:2,E:4,F:5,G:7,A:9,B:11};
+const ALTER = {"":0,"#":1,"##":2,"b":-1,"bb":-2,"n":0};
+const EXAMPLES = [
+  "8 bars of a choral intro, outlining a melody",
+  "Make me 16 bars of a blues piano part in F",
+  "Add a soprano tune in bars 3–6 on the words ‘Gloria in excelsis Deo’",
+  "Harmonise the soprano for alto, tenor and bass",
+  "Carry the piano arpeggio on under the choir",
+  "Move everything up to D major",
+  "Add a quiet ending: two bars on a held C chord"
+];
+const SHORT = {S:"S.",A:"A.",T:"T.",B:"B."};
+
+/* ---------- state ---------- */
+function blankBars(n) { return Array.from({length:n}, () => ""); }
+function choirParts() { return [
+  {id:"S",name:"Soprano",clef:"treble",kind:"voice"},
+  {id:"A",name:"Alto",clef:"treble",kind:"voice"},
+  {id:"T",name:"Tenor",clef:"treble8vb",kind:"voice"},
+  {id:"B",name:"Bass",clef:"bass",kind:"voice"},
+  {id:"PR",name:"Piano RH",clef:"treble",kind:"piano"},
+  {id:"PL",name:"Piano LH",clef:"bass",kind:"piano"} ]; }
+function exampleScore() {
+  const bars = {S:blankBars(2),A:blankBars(2),T:blankBars(2),B:blankBars(2),
+    PR:["!p C4+C5/q B3+B4/q A3+A4/q G3+G4/q","E4+G4+C5/w"],
+    PL:["!p C2/8 G2/8 C3/8 E3/8 G3/8 E3/8 C3/8 G2/8","C2/8 G2/8 C3/8 E3/8 G3/8 E3/8 C3/8 G2/8"]};
+  return {title:"Intro sketch", tempo:90, time:"4/4", key:"C", parts:choirParts(), bars, nbars:2};
+}
+function blankScore() {
+  const parts = choirParts(), bars = {};
+  parts.forEach(p => bars[p.id] = blankBars(8));
+  return {title:"Untitled", tempo:80, time:"4/4", key:"C", parts, bars, nbars:8};
+}
+const EXAMPLE_LOG = [
+  {who:"you", text:"Make me an intro on the piano that sits on a C chord in 4/4 at 90 bpm and arpeggiates gently in quavers. In the right hand, a melody in octaves: C5, B, A, G in crotchets.", example:true},
+  {who:"claude", text:"Bars 1–2: the left hand arpeggiates a C chord in quavers; the right hand plays C5, B4, A4, G4 as crotchets in octaves, then holds a C chord. The choir staves are ready for what comes next.", example:true}
+];
+
+let score, log, undoStack = [], redoStack = [], selBar = null, issues = [], muted = new Set();
+const STORE = "choir-score-writer.v1";
+function save() { try { localStorage.setItem(STORE, JSON.stringify({score, log, thread, askFirst: $("askFirst").checked})); } catch (e) {} }
+function load() {
+  try { const d = JSON.parse(localStorage.getItem(STORE) || "null"); if (d && d.score && d.score.parts) { score = normalise(d.score); log = Array.isArray(d.log) ? d.log : []; thread = d.thread && d.thread.rounds ? d.thread : null; if (d.askFirst === false) $("askFirst").checked = false; return; } } catch (e) {}
+  score = exampleScore(); log = EXAMPLE_LOG.slice();
+}
+function clone(o) { return JSON.parse(JSON.stringify(o)); }
+function commit(mutator) {
+  undoStack.push(clone(score)); if (undoStack.length > 60) undoStack.shift(); redoStack = [];
+  mutator(); score = normalise(score); save(); refresh();
+}
+function normalise(s) {
+  s.tempo = Math.max(20, Math.min(240, Math.round(+s.tempo || 90)));
+  s.time = String(s.time || ""); if (!/^\d{1,2}\/(2|4|8|16)$/.test(s.time)) s.time = "4/4";
+  if (!(s.key in FIFTHS)) s.key = "C";
+  if (!(s.pianoSound in PIANO_SOUNDS)) s.pianoSound = "grand";
+  s.title = String(s.title || "Untitled").slice(0, 80);
+  s.bars = s.bars || {};
+  let n = Math.max(1, s.nbars | 0);
+  s.parts.forEach(p => { const a = s.bars[p.id] = (s.bars[p.id] || []).map(x => typeof x === "string" ? x : Array.isArray(x) ? x.join(" ") : ""); n = Math.max(n, a.length); });
+  s.parts.forEach(p => { const a = s.bars[p.id]; while (a.length < n) a.push(""); a.length = n; });
+  Object.keys(s.bars).forEach(k => { if (!s.parts.find(p => p.id === k)) delete s.bars[k]; });
+  s.nbars = n; return s;
+}
+
+/* ---------- token parser ---------- */
+function parsePitch(t) {
+  const m = /^([A-Ga-g])(##|#|bb|b|n)?(-?\d)$/.exec(t);
+  if (!m) return null;
+  const step = m[1].toUpperCase(), acc = m[2] || "", oct = +m[3];
+  return {step, acc, alter: ALTER[acc], oct, midi: 12 * (oct + 1) + SEMI[step] + ALTER[acc]};
+}
+function parseBar(str) {
+  const items = [], errors = []; let marks = [];
+  const toks = String(str || "").trim().split(/\s+/).filter(Boolean);
+  for (const tok of toks) {
+    if (tok[0] === "!") { marks.push(tok.slice(1)); continue; }
+    const m = /^([^/]+)\/(w|h|q|8|16|32)(\.{0,2})(t?)(~?)(?::(.*))?$/.exec(tok);
+    if (!m) { errors.push(`“${tok}” is not a note`); continue; }
+    const it = {dur: m[2], dots: m[3].length, trip: !!m[4], tie: !!m[5], lyric: m[6] ? m[6].replace(/_/g, " ") : "", marks, rest: false, pitches: []};
+    marks = [];
+    if (/^r$/i.test(m[1])) it.rest = true;
+    else {
+      for (const p of m[1].split("+")) { const pp = parsePitch(p); if (pp) it.pitches.push(pp); else errors.push(`“${p}” is not a pitch`); }
+      if (!it.pitches.length) it.rest = true;
+      it.pitches.sort((a, b) => a.midi - b.midi);
+    }
+    it.q = BASEQ[it.dur] * (it.dots === 2 ? 1.75 : it.dots === 1 ? 1.5 : 1) * (it.trip ? 2 / 3 : 1);
+    it.start = items.reduce((s, i) => s + i.q, 0);
+    items.push(it);
+  }
+  return {items, errors, total: items.reduce((s, i) => s + i.q, 0), empty: !items.length};
+}
+function barQ(s) { const [n, d] = s.time.split("/").map(Number); return n * 4 / d; }
+function fmtBeats(q) { const w = Math.floor(q + 1e-6), f = q - w; const frac = Math.abs(f - .5) < 1e-6 ? "½" : Math.abs(f - .25) < 1e-6 ? "¼" : Math.abs(f - .75) < 1e-6 ? "¾" : f > 1e-6 ? "+" : ""; return (w || !frac ? w : "") + frac; }
+
+/* ---------- rendering ---------- */
+const sheet = $("sheet");
+let hits = [], noteMap = [], staffBoxes = [];
+function partLabel(p, first) {
+  if (p.kind === "piano") { const pianos = score.parts.filter(x => x.kind === "piano"); if (pianos.length === 2) return pianos[0] === p ? (first ? "Piano" : "Pno.") : ""; }
+  return first ? p.name : (SHORT[p.id] || p.name.slice(0, 4) + ".");
+}
+function vfKey(pt, shift) { return pt.step.toLowerCase() + pt.acc + "/" + (pt.oct + shift); }
+function render() {
+  sheet.innerHTML = ""; hits = []; noteMap = []; staffBoxes = [];
+  if (!VF) { sheet.textContent = "The music engraver did not load. Check the connection and reload."; return; }
+  const W = Math.max(300, sheet.clientWidth);
+  const parts = score.parts, N = score.nbars, bq = barQ(score);
+  const narrow = W < 560;
+  const labelFirst = narrow ? 70 : 92, labelLater = narrow ? 44 : 52;
+  const bpl = Math.max(1, Math.min(6, Math.floor((W - labelFirst) / 235)));
+  const gaps = parts.map(p => p.kind === "voice" ? 104 : 84);
+  const sysH = gaps.reduce((a, b) => a + b, 0) - gaps[gaps.length - 1] + 40;
+  const systems = []; for (let b = 0; b < N; b += bpl) systems.push([b, Math.min(N, b + bpl)]);
+  const top = 74, between = 66;
+  const H = top + systems.length * (sysH + between) + 10;
+  const renderer = new VF.Renderer(sheet, VF.Renderer.Backends.SVG);
+  renderer.resize(W, H);
+  const ctx = renderer.getContext();
+  const svg = sheet.querySelector("svg");
+  svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Score: " + score.title);
+  // title + tempo
+  ctx.save(); ctx.setFont("Georgia", narrow ? 18 : 22, "bold");
+  const tw = ctx.measureText(score.title).width; ctx.fillText(score.title, Math.max(0, (W - tw) / 2), 26); ctx.restore();
+  ctx.save(); ctx.setFont("Arial", 13, "bold"); ctx.fillText("♩ = " + score.tempo, labelFirst, 62); ctx.restore();
+
+  const keyCount = Math.abs(FIFTHS[score.key] || 0);
+  const pending = {}; // tie carry per part
+  const beamGroups = VF.Beam.getDefaultBeamGroups(score.time);
+  issues = [];
+  systems.forEach(([b0, b1], si) => {
+    const y0 = top + si * (sysH + between);
+    const ys = []; let acc = y0; parts.forEach((p, i) => { ys.push(acc); acc += gaps[i]; });
+    const labelW = si === 0 ? labelFirst : labelLater;
+    const extra = 44 + keyCount * 10 + (b0 === 0 ? 26 : 0);
+    const nb = b1 - b0, avail = W - labelW - 2;
+    const base = (avail - extra) / (systems.length === 1 ? nb : bpl);
+    let x = labelW;
+    for (let b = b0; b < b1; b++) {
+      const first = b === b0, w = base + (first ? extra : 0);
+      const staves = parts.map((p, i) => {
+        const st = new VF.Stave(x, ys[i], w, {space_above_staff_ln: 0, space_below_staff_ln: 0});
+        if (first) {
+          if (p.clef === "treble8vb") st.addClef("treble", "default", "8vb"); else st.addClef(p.clef === "bass" ? "bass" : "treble");
+          st.addKeySignature(score.key);
+          const lab = partLabel(p, si === 0); if (lab) st.setText(lab, VF.Modifier.Position.LEFT, {shift_x: 4});
+        }
+        if (b === 0) st.addTimeSignature(score.time);
+        if (b === N - 1) st.setEndBarType(VF.Barline.type.END);
+        st.setContext(ctx); return st;
+      });
+      const nsx = Math.max(...staves.map(s => s.getNoteStartX()));
+      staves.forEach(s => s.setNoteStartX(nsx));
+      staves.forEach(s => s.draw());
+      staves.forEach((s, i) => staffBoxes.push({pid: parts[i].id, kind: parts[i].kind, clef: parts[i].clef, bar: b, x0: x, x1: x + w, nsx, nex: s.getNoteEndX(), top: s.getYForLine(0)}));
+      if (first) {
+        new VF.StaveConnector(staves[0], staves[staves.length - 1]).setType("singleLeft").setContext(ctx).draw();
+        const vi = parts.map((p, i) => p.kind === "voice" ? i : -1).filter(i => i >= 0);
+        if (vi.length > 1) new VF.StaveConnector(staves[vi[0]], staves[vi[vi.length - 1]]).setType("bracket").setContext(ctx).draw();
+        const pi = parts.map((p, i) => p.kind === "piano" ? i : -1).filter(i => i >= 0);
+        if (pi.length === 2) new VF.StaveConnector(staves[pi[0]], staves[pi[1]]).setType("brace").setContext(ctx).draw();
+        if (b > 0) { ctx.save(); ctx.setFont("Arial", 11, ""); ctx.fillText(String(b + 1), x + 2, ys[0] - 14); ctx.restore(); }
+      }
+      const pi2 = parts.map((p, i) => p.kind === "piano" ? i : -1).filter(i => i >= 0);
+      if (pi2.length === 2) new VF.StaveConnector(staves[pi2[0]], staves[pi2[1]]).setType("singleRight").setContext(ctx).draw();
+
+      // notes
+      const voices = [], extras = [];
+      parts.forEach((p, i) => {
+        const parsed = parseBar(score.bars[p.id][b]);
+        const clef = p.clef === "bass" ? "bass" : "treble", shift = p.clef === "treble8vb" ? 1 : 0;
+        if (parsed.errors.length) issues.push({bar: b, part: p, msg: parsed.errors[0]});
+        else if (!parsed.empty && Math.abs(parsed.total - bq) > 1e-6) issues.push({bar: b, part: p, msg: `${fmtBeats(parsed.total)} beats instead of ${fmtBeats(bq)}`});
+        let notes = [];
+        if (parsed.empty) {
+          notes.push(new VF.StaveNote({clef, keys: [clef === "bass" ? "d/3" : "b/4"], duration: "wr", align_center: true}));
+          pending[p.id] = null;
+        } else {
+          parsed.items.forEach((it, idx) => {
+            const dur = it.dur + (it.rest ? "r" : "");
+            const keys = it.rest ? [clef === "bass" ? "d/3" : "b/4"] : it.pitches.map(pt => vfKey(pt, shift));
+            const n = new VF.StaveNote({clef, keys, duration: dur, dots: it.dots, auto_stem: true});
+            if (it.dots) VF.Dot.buildAndAttach([n], {all: true});
+            if (it.lyric && p.kind === "voice") n.addModifier(new VF.Annotation(it.lyric).setFont("Instrument Sans", 12).setVerticalJustification(VF.Annotation.VerticalJustify.BOTTOM), 0);
+            it.marks.forEach(mk => n.addModifier(new VF.Annotation(mk).setFont("Georgia", 13, "bold", "italic").setVerticalJustification(p.kind === "voice" ? VF.Annotation.VerticalJustify.TOP : VF.Annotation.VerticalJustify.BOTTOM), 0));
+            n.__it = it; n.__idx = idx; notes.push(n);
+          });
+        }
+        // tuplets
+        const tuplets = []; let run = [];
+        notes.forEach(n => { if (n.__it && n.__it.trip) { run.push(n); if (run.length === 3) { tuplets.push(new VF.Tuplet(run)); run = []; } } else run = []; });
+        const voice = new VF.Voice({num_beats: +score.time.split("/")[0], beat_value: +score.time.split("/")[1]}).setMode(VF.Voice.Mode.SOFT);
+        voice.addTickables(notes);
+        try { VF.Accidental.applyAccidentals([voice], score.key); } catch (e) {}
+        let beams = [];
+        try { beams = VF.Beam.generateBeams(notes.filter(n => !n.__it || !n.__it.trip), {groups: beamGroups}); } catch (e) {}
+        voices.push(voice); extras.push({p, notes, beams, tuplets});
+      });
+      const width = staves[0].getNoteEndX() - nsx - 10;
+      try { const f = new VF.Formatter(); voices.forEach(v => f.joinVoices([v])); f.format(voices, width); }
+      catch (e) { voices.forEach(v => { try { new VF.Formatter().joinVoices([v]).format([v], width); } catch (e2) {} }); }
+      voices.forEach((v, i) => {
+        try { v.draw(ctx, staves[i]); extras[i].beams.forEach(bm => bm.setContext(ctx).draw()); extras[i].tuplets.forEach(t => t.setContext(ctx).draw()); }
+        catch (e) { issues.push({bar: b, part: parts[i], msg: "could not be drawn"}); }
+        extras[i].notes.forEach(n => {
+          if (!n.__it) return;
+          try { noteMap.push({pid: parts[i].id, kind: parts[i].kind, bar: b, idx: n.__idx, it: n.__it, isRest: n.__it.rest, x: n.getAbsoluteX() + 6, ys: n.__it.rest ? [] : n.getYs()}); } catch (e) {}
+        });
+        // ties
+        const pid = parts[i].id;
+        extras[i].notes.forEach(n => {
+          const it = n.__it; if (!it) return;
+          const prev = pending[pid];
+          if (prev && !it.rest) {
+            const fi = [], li = [];
+            prev.it.pitches.forEach((pt, k) => { const j = it.pitches.findIndex(q => q.midi === pt.midi); if (j >= 0) { fi.push(k); li.push(j); } });
+            if (fi.length) {
+              try {
+                if (prev.sys === si) new VF.StaveTie({first_note: prev.n, last_note: n, first_indices: fi, last_indices: li}).setContext(ctx).draw();
+                else { new VF.StaveTie({first_note: prev.n, first_indices: fi, last_indices: fi}).setContext(ctx).draw(); new VF.StaveTie({last_note: n, first_indices: li, last_indices: li}).setContext(ctx).draw(); }
+              } catch (e) {}
+            }
+          }
+          pending[pid] = it.tie && !it.rest ? {n, it, sys: si} : null;
+        });
+      });
+      hits.push({bar: b, x: x, y: ys[0] - 22, w: w, h: ys[ys.length - 1] + 40 + 34 - (ys[0] - 22)});
+      x += w;
+    }
+  });
+  // hit areas
+  const badBars = new Set(issues.map(i => i.bar));
+  hits.forEach(h => {
+    const d = document.createElement("div");
+    d.className = "hit" + (badBars.has(h.bar) ? " bad" : "") + (inSel(h.bar) ? " sel" : "");
+    Object.assign(d.style, {left: h.x + "px", top: h.y + "px", width: h.w + "px", height: h.h + "px"});
+    d.dataset.bar = h.bar;
+    sheet.appendChild(d); h.el = d;
+  });
+  if (selNote) {
+    const n = noteMap.find(m => m.pid === selNote.pid && m.bar === selNote.bar && m.idx === selNote.idx);
+    if (n) {
+      const ys = n.isRest ? [staffBoxes.find(s => s.pid === n.pid && s.bar === n.bar).top + 20] : n.ys;
+      const d = document.createElement("div"); d.className = "nsel";
+      const y0 = Math.min(...ys) - 9, y1 = Math.max(...ys) + 9;
+      Object.assign(d.style, {left: (n.x - 12) + "px", top: y0 + "px", width: "24px", height: (y1 - y0) + "px"});
+      sheet.appendChild(d);
+    } else selNote = null;
+  }
+  showIssues(); updateTools();
+}
+function showIssues() {
+  const box = $("issues");
+  if (!issues.length) { box.hidden = true; return; }
+  const list = issues.slice(0, 4).map(i => `bar ${i.bar + 1} ${i.part.name}: ${i.msg}`).join("; ");
+  $("issuesText").textContent = (issues.length === 1 ? "One bar needs a look: " : `${issues.length} bars need a look: `) + list + (issues.length > 4 ? "; …" : "") + ".";
+  box.hidden = false;
+}
+
+/* ---------- top bar ---------- */
+TIMES.forEach(t => $("mTime").add(new Option(t, t)));
+KEYS.forEach(k => $("mKey").add(new Option(k.endsWith("m") ? k.slice(0, -1) + " minor" : k + " major", k)));
+function syncMeta() {
+  $("mTitle").value = score.title; $("mTempo").value = score.tempo;
+  if (![...$("mTime").options].some(o => o.value === score.time)) $("mTime").add(new Option(score.time, score.time));
+  $("mTime").value = score.time; $("mKey").value = score.key;
+  $("fromBar").max = score.nbars;
+  $("undo").disabled = !undoStack.length; $("redo").disabled = !redoStack.length;
+}
+$("mTitle").addEventListener("change", e => commit(() => score.title = e.target.value.trim() || "Untitled"));
+$("mTempo").addEventListener("change", e => commit(() => score.tempo = +e.target.value));
+$("mTime").addEventListener("change", e => commit(() => score.time = e.target.value));
+$("mKey").addEventListener("change", e => commit(() => score.key = e.target.value));
+$("undo").onclick = () => { if (!undoStack.length) return; redoStack.push(clone(score)); score = undoStack.pop(); save(); refresh(); };
+$("redo").onclick = () => { if (!redoStack.length) return; undoStack.push(clone(score)); score = redoStack.pop(); save(); refresh(); };
+
+function renderMixer() {
+  const m = $("mixer"); m.innerHTML = "";
+  const l = document.createElement("span"); l.className = "lbl"; l.textContent = "Hear"; m.appendChild(l);
+  score.parts.forEach(p => {
+    const c = document.createElement("button"); c.type = "button"; c.className = "chip";
+    c.textContent = p.name; c.setAttribute("aria-pressed", String(!muted.has(p.id)));
+    c.onclick = () => { muted.has(p.id) ? muted.delete(p.id) : muted.add(p.id); renderMixer(); };
+    m.appendChild(c);
+  });
+  if (score.parts.some(p => p.kind === "piano")) {
+    const l2 = document.createElement("label"); l2.className = "lbl"; l2.textContent = "Piano sound"; l2.htmlFor = "pianoSound"; l2.style.marginLeft = "10px";
+    const s = document.createElement("select"); s.id = "pianoSound"; s.className = "chip";
+    Object.entries(PIANO_SOUNDS).forEach(([k, v]) => s.add(new Option(v.name, k)));
+    s.value = score.pianoSound;
+    s.onchange = () => { commit(() => score.pianoSound = s.value); auditionPiano(); };
+    m.append(l2, s);
+  }
+}
+function auditionPiano() {
+  try {
+    initAudio(); actx.resume();
+    const keep = playGain; playGain = actx.createGain(); playGain.connect(master); playGain.connect(wet);
+    const t = actx.currentTime + 0.03;
+    [48, 60, 64, 67].forEach((m, i) => playPiano(m, t + i * 0.12, 1.4 - i * 0.12, 0.2));
+    playPiano(72, t + 0.6, 0.9, 0.22);
+    playGain = keep;
+  } catch (e) {}
+}
+function refresh() { syncMeta(); renderMixer(); render(); renderLog(); if (!$("editor").hidden && selBar != null) fillEditor(); }
+
+/* ---------- bar editor ---------- */
+function openEditor(b) { selBar = b; sel = {a: b, b}; $("fromBar").value = b + 1; $("editor").hidden = false; fillEditor(); render(); }
+function fillEditor() {
+  if (selBar >= score.nbars) selBar = score.nbars - 1;
+  $("edNum").textContent = selBar + 1;
+  const rows = $("edRows"); rows.innerHTML = "";
+  score.parts.forEach(p => {
+    const r = document.createElement("div"); r.className = "erow";
+    const lab = document.createElement("label"); lab.textContent = p.name; lab.htmlFor = "ed_" + p.id;
+    const inp = document.createElement("input"); inp.id = "ed_" + p.id; inp.value = score.bars[p.id][selBar]; inp.spellcheck = false; inp.autocomplete = "off";
+    const why = document.createElement("div"); why.className = "why";
+    const iss = issues.find(i => i.bar === selBar && i.part.id === p.id); if (iss) why.textContent = iss.msg;
+    r.append(lab, inp, why); rows.appendChild(r);
+  });
+}
+$("edApply").onclick = () => { const b = selBar; commit(() => score.parts.forEach(p => score.bars[p.id][b] = $("ed_" + p.id).value.trim())); };
+$("edClose").onclick = () => { $("editor").hidden = true; selBar = null; render(); };
+$("edIns").onclick = () => { sel = {a: selBar, b: selBar}; insertBars(); };
+$("edDel").onclick = () => { sel = {a: selBar, b: selBar}; deleteBars(); };
+$("edAsk").onclick = () => askAbout(selBar, selBar);
+function askAbout(a, b) { const t = $("req"); t.value = a === b ? `In bar ${a + 1}, ` : `In bars ${a + 1}–${b + 1}, `; t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
+
+/* ---------- selection, note input, dragging ---------- */
+let sel = null, selNote = null, inputMode = false, inDur = "q", inDots = 0, inRest = false, cursor = null, drag = null;
+let clip = null; try { clip = JSON.parse(localStorage.getItem(STORE + ".clip") || "null"); } catch (e) {}
+const LET = "CDEFGAB";
+const SHARP_N = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"], FLAT_N = ["C","Db","D","Eb","E","F","Gb","G","Ab","A","Bb","B"];
+function inSel(b) { return sel && b >= Math.min(sel.a, sel.b) && b <= Math.max(sel.a, sel.b); }
+function selRange() { return sel ? [Math.min(sel.a, sel.b), Math.max(sel.a, sel.b)] : null; }
+function keyAlter(letter) {
+  const f = FIFTHS[score.key] || 0;
+  if (f > 0 && "FCGDAEB".slice(0, f).includes(letter)) return 1;
+  if (f < 0 && "BEADGCF".slice(0, -f).includes(letter)) return -1;
+  return 0;
+}
+const ACC = {"0": "", "1": "#", "2": "##", "-1": "b", "-2": "bb"};
+function mkPitch(step, alter, oct) { return {step, acc: ACC[alter] ?? "", alter, oct, midi: 12 * (oct + 1) + SEMI[step] + alter}; }
+function fromDia(dia) { const l = ((dia % 7) + 7) % 7, oct = Math.floor(dia / 7), s = LET[l]; return mkPitch(s, keyAlter(s), oct); }
+function diaOf(p) { return p.oct * 7 + LET.indexOf(p.step); }
+function fromMidi(m) { const names = (FIFTHS[score.key] || 0) < 0 ? FLAT_N : SHARP_N, n = names[((m % 12) + 12) % 12]; return parsePitch(n + (Math.floor(m / 12) - 1)); }
+function pname(p) { return p.step + (p.acc === "#" ? "♯" : p.acc === "b" ? "♭" : p.acc === "##" ? "𝄪" : p.acc === "bb" ? "𝄫" : p.acc === "n" ? "♮" : "") + p.oct; }
+function itemToken(it) {
+  const marks = it.marks.map(m => "!" + m).join(" ");
+  const body = it.rest ? "r" : it.pitches.map(p => p.step + p.acc + p.oct).join("+");
+  const t = body + "/" + it.dur + ".".repeat(it.dots) + (it.trip ? "t" : "") + (it.tie && !it.rest ? "~" : "") + (it.lyric && !it.rest ? ":" + it.lyric.replace(/ /g, "_") : "");
+  return (marks ? marks + " " : "") + t;
+}
+function barString(items) { return items.map(itemToken).join(" "); }
+const FILLS = [["w",0,4],["h",1,3],["h",0,2],["q",1,1.5],["q",0,1],["8",1,.75],["8",0,.5],["16",1,.375],["16",0,.25],["32",0,.125]];
+function restsFor(len) { const out = []; let left = len; for (const [d, dots, q] of FILLS) while (left >= q - 1e-9) { out.push({dur: d, dots, trip: false, tie: false, lyric: "", marks: [], rest: true, pitches: [], q}); left -= q; } return out; }
+function fitDur(dur, dots, room) {
+  const q = BASEQ[dur] * (dots ? 1.5 : 1);
+  if (q <= room + 1e-9) return {dur, dots, q};
+  for (const [d, dt, qq] of FILLS) if (qq <= room + 1e-9) return {dur: d, dots: dt, q: qq};
+  return null;
+}
+/* write a note (or rest) at time t in a bar, replacing what sounds there and keeping the bar full */
+function writeAt(pid, bar, t, pitches, durSpec) {
+  const bq = barQ(score), parsed = parseBar(score.bars[pid][bar]);
+  const fit = fitDur(durSpec.dur, durSpec.dots, bq - t); if (!fit) return null;
+  const end = t + fit.q, before = [], after = []; let keep = null;
+  let pos = 0;
+  parsed.items.forEach(it => {
+    const s = it.start, e = it.start + it.q; pos = Math.max(pos, e);
+    if (e <= t + 1e-9) before.push(it);
+    else if (s >= end - 1e-9) after.push(it);
+    else {
+      if (Math.abs(s - t) < 1e-9 && !it.rest) keep = it;
+      if (s < t - 1e-9) before.push(...restsFor(t - s));
+      if (e > end + 1e-9) after.unshift(...restsFor(e - end));
+    }
+  });
+  const covered = parsed.items.length ? parsed.total : 0;
+  if (covered < t - 1e-9) before.push(...restsFor(t - covered));
+  const it = {dur: fit.dur, dots: fit.dots, trip: false, tie: false, lyric: keep && pitches ? keep.lyric : "", marks: keep ? keep.marks : [], rest: !pitches, pitches: pitches || [], q: fit.q};
+  const tail = Math.max(covered, end);
+  if (tail < bq - 1e-9) after.push(...restsFor(bq - tail));
+  const items = [...before, it, ...after];
+  score.bars[pid][bar] = barString(items);
+  return {idx: before.length, q: fit.q};
+}
+function changeItem(pid, bar, idx, fn) {
+  const parsed = parseBar(score.bars[pid][bar]); const it = parsed.items[idx]; if (!it) return;
+  fn(it, parsed.items); it.pitches.sort((a, b) => a.midi - b.midi);
+  score.bars[pid][bar] = barString(parsed.items);
+}
+function selItem() { if (!selNote) return null; const p = parseBar(score.bars[selNote.pid]?.[selNote.bar]); return p.items[selNote.idx] || null; }
+
+/* where things are on the sheet */
+function localPt(e) { const r = sheet.getBoundingClientRect(); return {x: e.clientX - r.left, y: e.clientY - r.top}; }
+function noteAt(p) {
+  let best = null, bd = 1e9;
+  noteMap.forEach(n => {
+    if (n.isRest) return; const dx = Math.abs(n.x - p.x); if (dx > 11) return;
+    n.ys.forEach((y, k) => { const dy = Math.abs(y - p.y); if (dy < 7 && dx + dy < bd) { bd = dx + dy; best = {n, k}; } });
+  });
+  return best;
+}
+function itemAt(pid, bar, x) { let best = null; noteMap.forEach(n => { if (n.pid === pid && n.bar === bar && Math.abs(n.x - x) < 12 && (!best || Math.abs(n.x - x) < Math.abs(best.x - x))) best = n; }); return best; }
+function staffAt(p) { return staffBoxes.find(s => p.x >= s.x0 && p.x < s.x1 && p.y >= s.top - 32 && p.y <= s.top + 72) || null; }
+function barAt(p) { const h = hits.find(h => p.x >= h.x && p.x < h.x + h.w && p.y >= h.y && p.y < h.y + h.h); return h ? h.bar : null; }
+function topDia(clef) { return clef === "bass" ? 26 : clef === "treble8vb" ? 31 : 38; } /* top line: A3, F4 sounding for tenor, F5 */
+function diaAtY(box, y) { return topDia(box.clef) - Math.round((y - box.top) / 5); }
+function timeAt(box, x) {
+  const bq = barQ(score), parsed = parseBar(score.bars[box.pid][box.bar]);
+  const step = BASEQ[inDur] * (inDots ? 1.5 : 1);
+  const mine = noteMap.filter(n => n.pid === box.pid && n.bar === box.bar && n.it).sort((a, b) => a.x - b.x);
+  if (parsed.empty || !mine.length) { const f = Math.max(0, Math.min(.999, (x - box.nsx) / (box.nex - box.nsx))); return Math.min(bq - step, Math.floor(f * bq / step) * step) || 0; }
+  let pick = mine[0]; mine.forEach(n => { if (n.x - 9 <= x) pick = n; });
+  const last = mine[mine.length - 1];
+  if (pick === last && x > last.x + 30 && last.it.start + last.it.q < bq - 1e-9) return last.it.start + last.it.q;
+  return pick.it.start;
+}
+
+/* preview sound */
+function preview(midi, kind) {
+  try {
+    initAudio(); actx.resume();
+    const keep = playGain; playGain = actx.createGain(); playGain.connect(master); playGain.connect(wet);
+    const t = actx.currentTime + 0.01;
+    if (kind === "piano") playPiano(midi, t, 0.35, 0.2); else playVoice(midi, t, 0.4, 0.08);
+    playGain = keep;
+  } catch (e) {}
+}
+function kindOf(pid) { const p = score.parts.find(p => p.id === pid); return p ? p.kind : "voice"; }
+
+/* pointer handling */
+let ghost = null, ghostLbl = null, swapBox = null;
+function clearGhost() { [ghost, ghostLbl, swapBox].forEach(el => el && el.remove()); ghost = ghostLbl = swapBox = null; }
+sheet.addEventListener("touchstart", e => { const t = e.touches[0]; if (!t) return; const p = localPt(t); if (noteAt(p) || (inputMode && staffAt(p))) e.preventDefault(); }, {passive: false});
+sheet.addEventListener("pointerdown", e => {
+  if (e.button > 0) return;
+  const p = localPt(e), hit = noteAt(p);
+  if (hit) { drag = {hit, p0: p, moved: false, dia: 0, swap: null, lastMidi: hit.n.it.pitches[hit.k].midi}; sheet.setPointerCapture(e.pointerId); e.preventDefault(); return; }
+  const box = staffAt(p);
+  if (inputMode && box) { e.preventDefault(); placeAt(box, p); return; }
+  const b = barAt(p);
+  if (b == null) { sel = null; selNote = null; render(); return; }
+  if (e.shiftKey && sel) sel.b = b; else sel = {a: b, b};
+  selNote = null; $("fromBar").value = Math.min(sel.a, sel.b) + 1; render();
+});
+sheet.addEventListener("pointermove", e => {
+  if (!drag) return;
+  const p = localPt(e), dx = p.x - drag.p0.x, dy = p.y - drag.p0.y;
+  if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+  drag.moved = true;
+  const n = drag.hit.n, y0 = n.ys[drag.hit.k];
+  // swap mode: dropped on another note of the same part
+  let target = null;
+  if (Math.abs(dx) > 14) noteMap.forEach(m => { if (m !== n && !m.isRest && m.pid === n.pid && Math.abs(m.x - p.x) < 12 && p.y > Math.min(...m.ys) - 40 && p.y < Math.max(...m.ys) + 40) target = m; });
+  drag.swap = target;
+  if (!ghost) { ghost = document.createElement("div"); ghost.className = "ghost"; ghostLbl = document.createElement("div"); ghostLbl.className = "ghost-lbl"; sheet.append(ghost, ghostLbl); }
+  if (swapBox) { swapBox.remove(); swapBox = null; }
+  if (target) {
+    swapBox = document.createElement("div"); swapBox.className = "swap-target";
+    const t0 = Math.min(...target.ys) - 10, t1 = Math.max(...target.ys) + 10;
+    Object.assign(swapBox.style, {left: (target.x - 13) + "px", top: t0 + "px", width: "26px", height: (t1 - t0) + "px"}); sheet.appendChild(swapBox);
+    Object.assign(ghost.style, {left: p.x + "px", top: p.y + "px"}); ghostLbl.style.left = p.x + "px"; ghostLbl.style.top = p.y + "px";
+    ghostLbl.textContent = "Swap"; return;
+  }
+  drag.dia = Math.round((y0 - p.y) / 5);
+  const orig = n.it.pitches[drag.hit.k], np = drag.dia ? fromDia(diaOf(orig) + drag.dia) : orig;
+  Object.assign(ghost.style, {left: n.x + "px", top: (y0 - drag.dia * 5) + "px"});
+  ghostLbl.style.left = n.x + "px"; ghostLbl.style.top = (y0 - drag.dia * 5) + "px"; ghostLbl.textContent = pname(np);
+  if (np.midi !== drag.lastMidi) { drag.lastMidi = np.midi; preview(np.midi, n.kind); }
+});
+function endDrag(e) {
+  if (!drag) return;
+  const d = drag; drag = null; clearGhost();
+  const n = d.hit.n;
+  if (!d.moved) { selNote = {pid: n.pid, bar: n.bar, idx: n.idx, k: d.hit.k}; sel = null; cursor = {pid: n.pid, bar: n.bar, t: n.it.start + n.it.q}; preview(n.it.pitches[d.hit.k].midi, n.kind); render(); return; }
+  if (d.swap) {
+    const m = d.swap;
+    commit(() => {
+      const a = parseBar(score.bars[n.pid][n.bar]).items[n.idx].pitches, b = parseBar(score.bars[m.pid][m.bar]).items[m.idx].pitches;
+      changeItem(n.pid, n.bar, n.idx, it => { it.pitches = b; });
+      changeItem(m.pid, m.bar, m.idx, it => { it.pitches = a; });
+    });
+    selNote = {pid: m.pid, bar: m.bar, idx: m.idx}; render(); return;
+  }
+  if (!d.dia) return;
+  commit(() => changeItem(n.pid, n.bar, n.idx, it => { const o = it.pitches[d.hit.k]; if (o) it.pitches[d.hit.k] = fromDia(diaOf(o) + d.dia); }));
+  selNote = {pid: n.pid, bar: n.bar, idx: n.idx}; render();
+}
+sheet.addEventListener("pointerup", endDrag);
+sheet.addEventListener("pointercancel", () => { drag = null; clearGhost(); });
+sheet.addEventListener("dblclick", e => { if (inputMode) return; const b = barAt(localPt(e)); if (b != null) openEditor(b); });
+
+function placeAt(box, p) {
+  const t = timeAt(box, p.x);
+  const pitch = inRest ? null : [fromDia(diaAtY(box, p.y))];
+  let res = null;
+  commit(() => { res = writeAt(box.pid, box.bar, t, pitch, {dur: inDur, dots: inDots}); });
+  if (!res) return;
+  selNote = {pid: box.pid, bar: box.bar, idx: res.idx}; sel = null;
+  advanceCursor(box.pid, box.bar, t + res.q);
+  if (pitch) preview(pitch[0].midi, box.kind);
+  render();
+}
+function advanceCursor(pid, bar, t) { const bq = barQ(score); if (t >= bq - 1e-9) { bar++; t = 0; } cursor = {pid, bar, t}; }
+function enterLetter(letter) {
+  if (!cursor) { if (selNote) cursor = {pid: selNote.pid, bar: selNote.bar, t: 0}; else return; }
+  if (cursor.bar >= score.nbars) commit(() => { score.parts.forEach(p => score.bars[p.id].push("")); score.nbars++; });
+  const ref = selItem(), part = score.parts.find(p => p.id === cursor.pid);
+  const refDia = ref && !ref.rest ? diaOf(ref.pitches[ref.pitches.length - 1]) : topDia(part.clef) - 4;
+  let best = null; for (let o = 0; o < 9; o++) { const d = o * 7 + LET.indexOf(letter); if (!best || Math.abs(d - refDia) < Math.abs(best - refDia)) best = d; }
+  const pitch = letter === "R" ? null : [fromDia(best)];
+  let res = null; const c = cursor;
+  commit(() => { res = writeAt(c.pid, c.bar, c.t, pitch, {dur: inDur, dots: inDots}); });
+  if (!res) return;
+  selNote = {pid: c.pid, bar: c.bar, idx: res.idx};
+  advanceCursor(c.pid, c.bar, c.t + res.q);
+  if (pitch) preview(pitch[0].midi, part.kind);
+  render();
+}
+function nudge(semis, oct) {
+  const it = selItem(); if (!it || it.rest) return;
+  const k = selNote.k != null && selNote.k < it.pitches.length ? selNote.k : null;
+  commit(() => changeItem(selNote.pid, selNote.bar, selNote.idx, x => { x.pitches = x.pitches.map((p, i) => (k == null || i === k) ? (oct ? mkPitch(p.step, p.alter, p.oct + oct) : fromMidi(p.midi + semis)) : p); }));
+  const it2 = selItem(); if (it2 && it2.pitches[0]) preview(it2.pitches[it2.pitches.length - 1].midi, kindOf(selNote.pid));
+}
+function setAcc(alter) {
+  const it = selItem(); if (!it || it.rest) return;
+  const k = selNote.k != null && selNote.k < it.pitches.length ? selNote.k : null;
+  commit(() => changeItem(selNote.pid, selNote.bar, selNote.idx, x => { x.pitches = x.pitches.map((p, i) => (k == null || i === k) ? (alter === 0 ? {...mkPitch(p.step, 0, p.oct), acc: keyAlter(p.step) ? "n" : ""} : mkPitch(p.step, alter, p.oct)) : p); }));
+}
+function noteToRest() { const it = selItem(); if (!it) return; commit(() => changeItem(selNote.pid, selNote.bar, selNote.idx, x => { x.rest = true; x.pitches = []; x.lyric = ""; x.tie = false; })); }
+function toggleTie() { const it = selItem(); if (!it || it.rest) return; commit(() => changeItem(selNote.pid, selNote.bar, selNote.idx, x => { x.tie = !x.tie; })); }
+function setDurSelected() {
+  const it = selItem(); if (!it || inputMode) return;
+  const keepP = it.rest ? null : it.pitches; const s = selNote;
+  let res = null; commit(() => { res = writeAt(s.pid, s.bar, it.start, keepP, {dur: inDur, dots: inDots}); });
+  if (res) selNote = {pid: s.pid, bar: s.bar, idx: res.idx};
+  render();
+}
+
+/* bar operations */
+function insertBars() { const r = selRange(); if (!r) return; const n = r[1] - r[0] + 1; commit(() => { score.parts.forEach(p => score.bars[p.id].splice(r[0], 0, ...blankBars(n))); score.nbars += n; }); }
+function deleteBars() {
+  const r = selRange(); if (!r) return; const n = r[1] - r[0] + 1;
+  if (n >= score.nbars) { commit(() => { score.parts.forEach(p => score.bars[p.id] = blankBars(1)); score.nbars = 1; }); sel = {a: 0, b: 0}; render(); return; }
+  commit(() => { score.parts.forEach(p => score.bars[p.id].splice(r[0], n)); score.nbars -= n; });
+  sel = null; selNote = null; if (!$("editor").hidden) $("edClose").click(); render();
+}
+function clearBars() { const r = selRange(); if (!r) return; commit(() => score.parts.forEach(p => { for (let b = r[0]; b <= r[1]; b++) score.bars[p.id][b] = ""; })); }
+function copyBars() {
+  const r = selRange(); if (!r) return;
+  clip = {count: r[1] - r[0] + 1, parts: {}};
+  score.parts.forEach(p => clip.parts[p.id] = score.bars[p.id].slice(r[0], r[1] + 1));
+  try { localStorage.setItem(STORE + ".clip", JSON.stringify(clip)); } catch (e) {}
+  updateTools(); flash(`Copied ${clip.count === 1 ? "1 bar" : clip.count + " bars"}`);
+}
+function pasteBars() {
+  const r = selRange(); if (!r || !clip) return;
+  commit(() => {
+    while (score.nbars < r[0] + clip.count) { score.parts.forEach(p => score.bars[p.id].push("")); score.nbars++; }
+    Object.entries(clip.parts).forEach(([pid, bars]) => { if (score.bars[pid]) bars.forEach((s, i) => score.bars[pid][r[0] + i] = s); });
+  });
+  sel = {a: r[0], b: r[0] + clip.count - 1}; render();
+}
+function flash(t) { const s = $("selInfo"); s.textContent = t; setTimeout(updateTools, 1400); }
+function updateTools() {
+  const r = selRange();
+  $("selInfo").textContent = r ? (r[0] === r[1] ? `Bar ${r[0] + 1}` : `Bars ${r[0] + 1}–${r[1] + 1}`) : "None selected";
+  ["bEdit", "bCopy", "bIns", "bClear", "bDel"].forEach(id => $(id).disabled = !r);
+  $("bPaste").disabled = !(r && clip);
+  $("bPaste").title = clip ? `Paste ${clip.count === 1 ? "1 bar" : clip.count + " bars"} at the first selected bar (Ctrl+V)` : "Copy some bars first";
+  const it = selItem(), noteOk = !!(it && !it.rest);
+  ["tSharp", "tFlat", "tNat", "tTie"].forEach(id => $(id).disabled = !noteOk);
+  $("tDelNote").disabled = !it;
+  $("tInput").setAttribute("aria-pressed", String(inputMode));
+  document.querySelectorAll("#durGrp [data-dur]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.dur === inDur)));
+  $("tDot").setAttribute("aria-pressed", String(!!inDots)); $("tRest").setAttribute("aria-pressed", String(inRest));
+  sheet.classList.toggle("input", inputMode);
+  $("hint").textContent = inputMode
+    ? "Note input: pick a length, then click on a staff to place a note there. Or type A–G to add notes one after another (R for a rest). Up/Down arrows move the selected note a semitone, Ctrl+Up/Down an octave. Press N or Esc to stop."
+    : "Click a bar to select it (Shift-click for several); double-click to type its notes. Click a note to select it, drag it up or down to change it, or drag it onto another note to swap them.";
+}
+$("tInput").onclick = () => { inputMode = !inputMode; if (inputMode && !cursor && selNote) cursor = {pid: selNote.pid, bar: selNote.bar, t: 0}; updateTools(); };
+document.querySelectorAll("#durGrp [data-dur]").forEach(b => b.onclick = () => { inDur = b.dataset.dur; updateTools(); setDurSelected(); });
+$("tDot").onclick = () => { inDots = inDots ? 0 : 1; updateTools(); setDurSelected(); };
+$("tRest").onclick = () => { inRest = !inRest; updateTools(); };
+$("tSharp").onclick = () => setAcc(1); $("tFlat").onclick = () => setAcc(-1); $("tNat").onclick = () => setAcc(0);
+$("tTie").onclick = toggleTie; $("tDelNote").onclick = noteToRest;
+$("bEdit").onclick = () => { const r = selRange(); if (r) openEditor(r[0]); };
+$("bCopy").onclick = copyBars; $("bPaste").onclick = pasteBars; $("bIns").onclick = insertBars;
+$("bClear").onclick = clearBars; $("bDel").onclick = deleteBars;
+$("bAdd").onclick = () => commit(() => { score.parts.forEach(p => score.bars[p.id].push("")); score.nbars++; });
+
+document.addEventListener("keydown", e => {
+  const tag = (document.activeElement && document.activeElement.tagName) || "";
+  if (/INPUT|TEXTAREA|SELECT/.test(tag)) { if (e.key === "Escape" && !$("editor").hidden) $("edClose").click(); return; }
+  const k = e.key, ctrl = e.ctrlKey || e.metaKey;
+  if (k === "Escape") { if (!$("editor").hidden) $("edClose").click(); else if (inputMode) { inputMode = false; updateTools(); } else { sel = null; selNote = null; render(); } return; }
+  if (ctrl && k.toLowerCase() === "c" && sel) { e.preventDefault(); copyBars(); return; }
+  if (ctrl && k.toLowerCase() === "v" && sel) { e.preventDefault(); pasteBars(); return; }
+  if (ctrl && k.toLowerCase() === "z") { e.preventDefault(); (e.shiftKey ? $("redo") : $("undo")).click(); return; }
+  if (ctrl && k.toLowerCase() === "y") { e.preventDefault(); $("redo").click(); return; }
+  if (ctrl && !/Arrow/.test(k)) return;
+  if (k === "n" || k === "N") { $("tInput").click(); return; }
+  if ((k === "ArrowUp" || k === "ArrowDown") && selNote) { e.preventDefault(); nudge(k === "ArrowUp" ? 1 : -1, ctrl ? (k === "ArrowUp" ? 1 : -1) : 0); return; }
+  if (k === "Delete" || k === "Backspace") { e.preventDefault(); if (selNote) noteToRest(); else if (sel) clearBars(); return; }
+  const durKey = {"3": "16", "4": "8", "5": "q", "6": "h", "7": "w"}[k];
+  if (durKey) { inDur = durKey; updateTools(); setDurSelected(); return; }
+  if (k === ".") { inDots = inDots ? 0 : 1; updateTools(); setDurSelected(); return; }
+  if (inputMode && /^[a-gA-G]$/.test(k)) { e.preventDefault(); enterLetter(k.toUpperCase()); return; }
+  if (inputMode && (k === "r" || k === "R" || k === "0")) { e.preventDefault(); enterLetter("R"); return; }
+});
+
+/* ---------- log + requests ---------- */
+function renderLog() {
+  const el = $("log"); el.innerHTML = "";
+  log.slice(-40).forEach(m => {
+    const d = document.createElement("div"); d.className = "msg " + (m.who === "you" ? "you" : m.who === "err" ? "err" : "claude");
+    if (m.example || m.who !== "you") { const t = document.createElement("span"); t.className = "tag"; t.textContent = m.example ? (m.who === "you" ? "Example request" : "Example result") : m.who === "err" ? "Not done" : "Claude"; d.appendChild(t); }
+    d.appendChild(document.createTextNode(m.text));
+    if (m.questions) d.appendChild(questionCard(m, !!(awaiting() && thread.id === m.tid && thread.rounds.length - 1 === m.round)));
+    el.appendChild(d);
+  });
+  el.scrollTop = el.scrollHeight;
+}
+EXAMPLES.forEach(x => { const b = document.createElement("button"); b.type = "button"; b.textContent = x; b.onclick = () => { $("req").value = x; $("req").focus(); }; $("examples").appendChild(b); });
+
+const samplePromise = (window.claude && claude.use) ? claude.use("sample").catch(() => null) : Promise.resolve(null);
+const downloadsPromise = (window.claude && claude.use) ? claude.use("downloads").catch(() => null) : Promise.resolve(null);
+let sampleOff = false, ctl = null;
+
+function compactScore() {
+  return JSON.stringify({meta: {title: score.title, tempo: score.tempo, time: score.time, key: score.key},
+    parts: score.parts, bars: score.bars, bar_count: score.nbars});
+}
+function qaText(t) {
+  return t.rounds.filter(r => r.answers).map(r =>
+    r.questions.map((q, i) => `Q: ${q.q}\nA: ${(r.answers[i] || "").trim() || "(you choose)"}`).join("\n") + (r.note ? `\nExtra note from the director: ${r.note}` : "")).join("\n");
+}
+function buildPrompt(t, mayAsk) {
+  const qa = qaText(t);
+  const request = t.request + (qa ? `\n\nYOU ALREADY ASKED THESE QUESTIONS; THE DIRECTOR ANSWERED:\n${qa}` : "");
+  const askRule = mayAsk
+    ? `QUESTIONS FIRST: Think like a pianist or choir being briefed. If the request leaves out something you really need and cannot sensibly choose yourself (for example the notes of a melody the director has in mind, the words, the key, the length, the rhythm or texture of each piano hand, which voices sing), do NOT write music yet. Instead reply with "reply" (one short sentence) and "questions": up to 4 short questions, each with 2-4 short suggested answers in "choices", e.g. {"q": "What rhythm should the left hand play?", "choices": ["Quaver arpeggios", "Held semibreve chords", "Crotchet chords", "Walking bass"]}. Ask everything you need in this one round. If the request is clear enough to write well (e.g. "16 bars of a blues piano part in F"), write it straight away with no questions.`
+    : `Do not ask questions. Where something is not stated, make a sensible musical choice and say what you chose in "reply".`;
+  return `You are helping a choir director write music in a score editor. Read the score and the request, then reply with ONLY one JSON object.
+
+HOW BARS ARE WRITTEN
+Each bar of each part is a string of tokens separated by single spaces.
+- Note: PITCH/LENGTH, e.g. C5/q. PITCH = letter A-G, then optional # ## b bb, then octave number. C4 is middle C. Accidentals are absolute: in G major write F#4 every time.
+- Chord: pitches joined by +, lowest first, e.g. C4+E4+G4/h
+- Rest: r/q
+- LENGTH: w h q 8 16 32 (semibreve, minim, crotchet, quaver, semiquaver, demisemiquaver). Add . for dotted (q.) or .. for double dotted. Add t for a triplet (8t 8t 8t fills one crotchet); triplets always come in complete groups of three.
+- Tie into the next note: ~ after the length, e.g. G4/h~ then G4/q.
+- Lyric: :syllable after the note, e.g. C5/q:Glo- A4/q:ri- G4/h:a. End a syllable with - when the word continues. No spaces inside a token; use _ where a lyric needs a space. Only voice parts get lyrics. Notes without a lyric continue the previous syllable (melisma).
+- Dynamic or expression: a token starting with ! placed just before the note it belongs to, e.g. !mp !cresc. !rit.
+- "" (empty string) is a whole-bar rest.
+Every bar must add up exactly to the time signature (4/4 = four crotchets, 3/4 = three, 6/8 = six quavers).
+Parts have kind "voice" or "piano" and clef "treble", "treble8vb" (tenor: printed an octave up, but you always write SOUNDING pitch) or "bass". Piano is two parts: right hand (treble) and left hand (bass), listed after the voices.
+Sounding ranges: Soprano C4-A5, Alto G3-D5, Tenor C3-G4, Bass E2-D4. Write singable lines: mostly stepwise, sensible leaps, good voice leading, no parallel fifths or octaves between voices, under an octave between soprano/alto and alto/tenor. Set words with natural stress on strong beats.
+
+CURRENT SCORE (bars arrays: index 0 is bar 1)
+${compactScore()}
+
+REQUEST
+${request}
+
+${askRule}
+
+REPLY: one JSON object with only the keys you need:
+{
+  "reply": "One to three plain sentences telling the director what you wrote or changed, naming bar numbers.",
+  "questions": [{"q": "…", "choices": ["…", "…"]}],
+  "meta": {"title": "…", "tempo": 90, "time": "4/4", "key": "C"},
+  "parts": [{"id": "S", "name": "Soprano", "clef": "treble", "kind": "voice"}],
+  "remove": {"from": 3, "count": 2},
+  "insert": {"at": 3, "count": 2},
+  "bars": {"S": {"3": "C5/q D5/q E5/h"}, "PR": {"3": "…"}}
+}
+- "meta": only the fields that change. key is one of: C G D A E B F# F Bb Eb Ab Db Gb Am Em Bm F#m C#m Dm Gm Cm Fm Bbm. time is like "3/4" or "6/8".
+- "parts": the FULL new list in score order, only when parts are added, removed, renamed or reordered. Keep existing ids for existing parts.
+- "remove" happens first, then "insert" (empty bars before bar "at"), then "bars".
+- "bars": bar numbers counted after remove/insert. Give each changed bar's whole content. Writing past the last bar adds bars; other parts get rests there.
+- "questions": only when you are asking instead of writing; then send no other changes.
+- If the request is only a question about music, answer in "reply" and change nothing.
+- A request for a piano-only piece (e.g. a blues piano part) goes in the piano parts; leave the voice parts as rests unless asked to remove them.`;
+}
+const ERR = {
+  not_granted: "Claude isn't allowed on this page. You can still edit bars by hand.",
+  sampling_disabled: "Claude isn't available for this account here.",
+  rate_limited: "Claude is busy or your usage limit was reached. Try again in a little while.",
+  session_expired: "Your Claude sign-in has expired. Sign in again, then try once more.",
+  refused: "Claude declined that request. Try wording it differently.",
+  empty_completion: "Claude sent nothing back. Try a shorter or clearer request.",
+  invalid_json: "Claude's answer couldn't be read as notes. Try again, or ask for less at a time.",
+  prompt_too_large: "The piece is too long to send in one go. Ask about fewer bars.",
+  upstream_error: "The connection to Claude dropped. Try again."
+};
+function applyReply(r) {
+  if (!r || typeof r !== "object" || Array.isArray(r)) throw new Error("bad");
+  const hasChange = r.meta || r.parts || r.remove || r.insert || (r.bars && Object.keys(r.bars).length);
+  if (!hasChange) return;
+  commit(() => {
+    if (r.remove && +r.remove.count > 0) { const f = Math.max(1, +r.remove.from | 0) - 1, c = +r.remove.count | 0; score.parts.forEach(p => score.bars[p.id].splice(f, c)); score.nbars = Math.max(1, score.nbars - c); }
+    if (r.insert && +r.insert.count > 0) { const a = Math.max(1, +r.insert.at | 0) - 1, c = Math.min(64, +r.insert.count | 0); score.parts.forEach(p => score.bars[p.id].splice(a, 0, ...blankBars(c))); score.nbars += c; }
+    if (r.meta && typeof r.meta === "object") {
+      if (r.meta.title) score.title = String(r.meta.title);
+      if (r.meta.tempo) score.tempo = +r.meta.tempo;
+      if (r.meta.time) score.time = Array.isArray(r.meta.time) ? r.meta.time.join("/") : String(r.meta.time);
+      if (r.meta.key && String(r.meta.key) in FIFTHS) score.key = String(r.meta.key);
+    }
+    if (Array.isArray(r.parts) && r.parts.length) {
+      const np = r.parts.filter(p => p && p.id).map(p => ({id: String(p.id), name: String(p.name || p.id),
+        clef: ["treble", "treble8vb", "bass"].includes(p.clef) ? p.clef : "treble", kind: p.kind === "piano" ? "piano" : "voice"}));
+      if (np.length) { score.parts = np; np.forEach(p => { if (!score.bars[p.id]) score.bars[p.id] = blankBars(score.nbars); }); }
+    }
+    if (r.bars && typeof r.bars === "object") {
+      for (const [pid, m] of Object.entries(r.bars)) {
+        if (!score.bars[pid] || !m || typeof m !== "object") continue;
+        const entries = Array.isArray(m) ? m.map((v, i) => [i + 1, v]) : Object.entries(m);
+        for (const [k, v] of entries) {
+          const bi = (parseInt(k, 10) || 0) - 1; if (bi < 0 || bi > 999) continue;
+          while (score.nbars <= bi) { score.parts.forEach(p => score.bars[p.id].push("")); score.nbars++; }
+          score.bars[pid][bi] = Array.isArray(v) ? v.join(" ") : String(v ?? "");
+        }
+      }
+    }
+  });
+}
+/* thread = the request being worked on, with any rounds of questions and answers */
+let thread = null;
+function awaiting() { return thread && thread.rounds.length && !thread.rounds[thread.rounds.length - 1].answers; }
+function send(text) {
+  text = text.trim(); if (!text || ctl) return;
+  if (awaiting()) { const r = thread.rounds[thread.rounds.length - 1]; answer(r.questions.map((q, i) => { const el = $(`qa_${i}`); return el ? el.value : ""; }), text); return; }
+  thread = {id: Date.now(), request: text, rounds: []};
+  log.push({who: "you", text}); $("req").value = ""; run();
+}
+function answer(answers, note) {
+  if (!awaiting() || ctl) return;
+  const r = thread.rounds[thread.rounds.length - 1];
+  r.answers = answers.map(a => String(a || "").trim()); if (note) r.note = note;
+  const lines = r.questions.map((q, i) => `${q.q}\n→ ${r.answers[i] || "You choose"}`);
+  if (note) lines.push(note);
+  log.push({who: "you", text: lines.join("\n")}); $("req").value = ""; run();
+}
+async function run() {
+  save(); renderLog();
+  const sample = await samplePromise;
+  if (!sample || sampleOff) { thread = null; log.push({who: "err", text: "Requests to Claude work when this page is open in Claude. You can still click a bar and type notes."}); save(); renderLog(); return; }
+  const mayAsk = $("askFirst").checked && thread.rounds.length < 2;
+  ctl = new AbortController(); setBusy(true); $("status").textContent = "Thinking…";
+  try {
+    const r = await sample.json(buildPrompt(thread, mayAsk), {signal: ctl.signal, cache: false, modelTier: $("tier").value,
+      onText: ({text}) => { $("status").textContent = `Writing… ${text.length.toLocaleString()} characters`; }});
+    const qs = (mayAsk && r && Array.isArray(r.questions)) ? r.questions.filter(q => q && q.q).slice(0, 5).map(q => ({q: String(q.q), choices: Array.isArray(q.choices) ? q.choices.slice(0, 5).map(String) : []})) : [];
+    if (qs.length) {
+      thread.rounds.push({questions: qs});
+      log.push({who: "claude", text: (r.reply ? String(r.reply) : "A few questions first."), questions: qs, tid: thread.id, round: thread.rounds.length - 1});
+    } else {
+      applyReply(r);
+      log.push({who: "claude", text: (r && r.reply) ? String(r.reply) : "Done."});
+      thread = null;
+    }
+  } catch (e) {
+    thread = null;
+    const code = e && e.code;
+    if (code !== "cancelled") {
+      if (["not_granted", "sampling_disabled", "not_declared", "capability_disabled", "capability_removed"].includes(code)) sampleOff = true;
+      log.push({who: "err", text: ERR[code] || (e instanceof Error ? "Claude's answer had something the editor couldn't use. Try again." : ERR.upstream_error)});
+    } else log.push({who: "err", text: "Stopped."});
+  } finally { ctl = null; setBusy(false); $("status").textContent = ""; save(); renderLog(); }
+}
+function questionCard(m, active) {
+  const box = document.createElement("div"); box.className = "qcard";
+  m.questions.forEach((q, i) => {
+    const row = document.createElement("div"); row.className = "q";
+    const lab = document.createElement("label"); lab.textContent = q.q; row.appendChild(lab);
+    if (active) {
+      lab.htmlFor = `qa_${i}`;
+      const inp = document.createElement("input"); inp.id = `qa_${i}`; inp.placeholder = "Type an answer, or pick one";
+      inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("qaSend").click(); } });
+      if (q.choices.length) {
+        const ch = document.createElement("div"); ch.className = "choices";
+        q.choices.forEach(c => { const b = document.createElement("button"); b.type = "button"; b.textContent = c; b.onclick = () => { inp.value = c; ch.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); }; ch.appendChild(b); });
+        row.appendChild(ch);
+      }
+      row.appendChild(inp);
+    }
+    box.appendChild(row);
+  });
+  if (active) {
+    const r = document.createElement("div"); r.className = "row";
+    const go = document.createElement("button"); go.type = "button"; go.className = "btn primary small"; go.id = "qaSend"; go.textContent = "Send answers";
+    go.onclick = () => answer(m.questions.map((q, i) => $(`qa_${i}`).value));
+    const skip = document.createElement("span"); skip.className = "qhint"; skip.textContent = "Leave any blank and Claude chooses.";
+    const cancel = document.createElement("button"); cancel.type = "button"; cancel.className = "btn small"; cancel.textContent = "Cancel";
+    cancel.onclick = () => { thread = null; log.push({who: "err", text: "Request cancelled."}); save(); renderLog(); };
+    r.append(go, skip, cancel); box.appendChild(r);
+  }
+  return box;
+}
+function setBusy(b) { $("send").disabled = b; $("stop").hidden = !b; }
+$("form").addEventListener("submit", e => { e.preventDefault(); send($("req").value); });
+$("req").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send($("req").value); } });
+$("stop").onclick = () => ctl && ctl.abort();
+$("askFirst").addEventListener("change", save);
+$("fixIssues").onclick = () => send("These bars have problems; fix them so every bar adds up exactly and every token is valid, keeping the music as close as possible: " + issues.map(i => `bar ${i.bar + 1} ${i.part.name} (${i.msg})`).join("; "));
+
+/* ---------- playback ---------- */
+let actx = null, master = null, wet = null, playGain = null, playing = null;
+function freq(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+function makeChain(c) {
+  const comp = c.createDynamicsCompressor(); comp.connect(c.destination);
+  const m = c.createGain(); m.gain.value = 0.55; m.connect(comp);
+  const conv = c.createConvolver(); const len = Math.floor(c.sampleRate * 2.4), ir = c.createBuffer(2, len, c.sampleRate);
+  for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3); }
+  conv.buffer = ir; const w = c.createGain(); w.gain.value = 0.22; w.connect(conv); conv.connect(m);
+  return {master: m, wet: w};
+}
+function initAudio() {
+  if (actx) return;
+  actx = new (window.AudioContext || window.webkitAudioContext)();
+  ({master, wet} = makeChain(actx));
+}
+/* render the score (parts switched on under Hear) to an AudioBuffer */
+async function renderAudio() {
+  const ev = buildEvents(score), spq = 60 / score.tempo, sr = 44100;
+  const endSec = score.nbars * barQ(score) * spq + 3;
+  const off = new OfflineAudioContext(2, Math.ceil(sr * endSec), sr);
+  const saved = [actx, master, wet, playGain];
+  try {
+    actx = off; ({master, wet} = makeChain(off));
+    playGain = off.createGain(); playGain.connect(master); playGain.connect(wet);
+    ev.forEach(e => { const t = 0.05 + e.t * spq, d = Math.max(0.05, e.d * spq); if (e.kind === "piano") playPiano(e.m, t, d, 0.22); else playVoice(e.m, t, d, 0.075); });
+  } finally { [actx, master, wet, playGain] = saved; }
+  return off.startRendering();
+}
+function toInt16(buf) {
+  return [0, 1].map(c => { const d = buf.getChannelData(Math.min(c, buf.numberOfChannels - 1)), o = new Int16Array(d.length); for (let i = 0; i < d.length; i++) { const s = Math.max(-1, Math.min(1, d[i])); o[i] = s < 0 ? s * 32768 : s * 32767; } return o; });
+}
+function wavBytes(buf) {
+  const [L, R] = toInt16(buf), n = L.length, out = new DataView(new ArrayBuffer(44 + n * 4));
+  const w = (o, s) => [...s].forEach((ch, i) => out.setUint8(o + i, ch.charCodeAt(0)));
+  w(0, "RIFF"); out.setUint32(4, 36 + n * 4, true); w(8, "WAVE"); w(12, "fmt "); out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 2, true);
+  out.setUint32(24, buf.sampleRate, true); out.setUint32(28, buf.sampleRate * 4, true); out.setUint16(32, 4, true); out.setUint16(34, 16, true); w(36, "data"); out.setUint32(40, n * 4, true);
+  for (let i = 0, o = 44; i < n; i++, o += 4) { out.setInt16(o, L[i], true); out.setInt16(o + 2, R[i], true); }
+  return new Uint8Array(out.buffer);
+}
+let lamePromise = null;
+function loadLame() {
+  if (window.lamejs) return Promise.resolve();
+  return lamePromise ||= new Promise((ok, bad) => { const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js"; s.onload = ok; s.onerror = () => { lamePromise = null; bad(new Error("mp3")); }; document.head.appendChild(s); });
+}
+async function mp3Bytes(buf) {
+  await loadLame();
+  const [L, R] = toInt16(buf), enc = new lamejs.Mp3Encoder(2, buf.sampleRate, 192), parts = [];
+  for (let i = 0; i < L.length; i += 1152) { const m = enc.encodeBuffer(L.subarray(i, i + 1152), R.subarray(i, i + 1152)); if (m.length) parts.push(new Uint8Array(m)); if (i % (1152 * 400) === 0) await new Promise(r => setTimeout(r)); }
+  const f = enc.flush(); if (f.length) parts.push(new Uint8Array(f));
+  const total = parts.reduce((a, p) => a + p.length, 0), out = new Uint8Array(total); let o = 0; parts.forEach(p => { out.set(p, o); o += p.length; });
+  return out;
+}
+/* each play gets its own gain, so Stop silences notes already scheduled */
+function out(node) { node.connect(playGain); }
+/* piano sounds: name, General MIDI program (0-based), and how to play one note */
+const PIANO_SOUNDS = {
+  grand: {name: "Grand piano", gm: 0}, bright: {name: "Bright piano", gm: 1}, upright: {name: "Old upright", gm: 3},
+  epiano: {name: "Electric piano", gm: 4}, harpsichord: {name: "Harpsichord", gm: 6}, organ: {name: "Church organ", gm: 19},
+  glass: {name: "Glass pad", gm: 92}
+};
+function osc(type, f, t, stop, dest, detune = 0) { const o = actx.createOscillator(); o.type = type; o.frequency.value = f; o.detune.value = detune; o.connect(dest); o.start(t); o.stop(stop); return o; }
+function hammer(f, t, v, end, bright, detune) {
+  /* struck string: a few partials, upper ones die away faster, slightly stretched like real strings */
+  const g = actx.createGain(), lp = actx.createBiquadFilter();
+  lp.type = "lowpass"; lp.frequency.setValueAtTime(Math.min(12000, f * (bright ? 14 : 8)), t); lp.frequency.setTargetAtTime(Math.min(9000, f * (bright ? 6 : 3)), t, 0.4);
+  lp.connect(g); out(g);
+  const decay = Math.max(0.35, 2.2 - Math.log2(f / 110) * 0.45);
+  [[1, 1], [2, bright ? 0.5 : 0.35], [3, bright ? 0.3 : 0.15], [4, bright ? 0.18 : 0.07], [5, bright ? 0.1 : 0.03]].forEach(([h, a]) => {
+    const pg = actx.createGain(); pg.connect(lp);
+    pg.gain.setValueAtTime(0, t); pg.gain.linearRampToValueAtTime(v * a, t + 0.004); pg.gain.setTargetAtTime(v * a * 0.15, t + 0.005, decay / h);
+    pg.gain.setTargetAtTime(0, end, 0.08);
+    osc("sine", f * h * (1 + 0.0004 * h * h), t, end + 0.6, pg, detune);
+  });
+}
+function playPiano(m, t, d, v) {
+  const f = freq(m), end = t + d, kind = (score && score.pianoSound) || "grand";
+  if (kind === "grand" || kind === "bright") return hammer(f, t, v, end, kind === "bright", 0);
+  if (kind === "upright") { hammer(f, t, v * 0.6, end, true, -9); hammer(f, t, v * 0.6, end, true, 9); return; }
+  const g = actx.createGain(); out(g);
+  if (kind === "epiano") { /* FM tine: modulator at the same pitch, its depth fading after the strike */
+    const mod = actx.createGain(); mod.gain.setValueAtTime(f * 2.2, t); mod.gain.setTargetAtTime(f * 0.4, t, 0.25);
+    const car = osc("sine", f, t, end + 1, g);
+    osc("sine", f, t, end + 1, mod); mod.connect(car.frequency);
+    const tine = actx.createGain(); tine.gain.setValueAtTime(v * 0.25, t); tine.gain.setTargetAtTime(0, t, 0.03); tine.connect(g); osc("sine", f * 14, t, t + 0.3, tine);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v * 1.1, t + 0.006); g.gain.setTargetAtTime(v * 0.35, t + 0.01, 0.9); g.gain.setTargetAtTime(0, end, 0.18);
+    return;
+  }
+  if (kind === "harpsichord") { /* plucked: buzzy and bright, quick decay, no loud and soft */
+    const bp = actx.createBiquadFilter(); bp.type = "highpass"; bp.frequency.value = f * 0.9; bp.connect(g);
+    const lp = actx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.setValueAtTime(Math.min(11000, f * 16), t); lp.frequency.setTargetAtTime(f * 5, t, 0.3); lp.connect(bp);
+    osc("sawtooth", f, t, end + 0.6, lp); osc("square", f * 2, t, end + 0.6, lp, 4);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.16, t + 0.002); g.gain.setTargetAtTime(0.03, t + 0.003, 0.5); g.gain.setTargetAtTime(0, end, 0.05);
+    return;
+  }
+  if (kind === "organ") { /* pipe organ stops: 8', 4', 2 2/3', 2', a gentle slow wobble */
+    const trem = actx.createGain(); trem.connect(g); const lfo = actx.createOscillator(), lg = actx.createGain(); lfo.frequency.value = 5.6; lg.gain.value = 0.06; lfo.connect(lg); lg.connect(trem.gain); trem.gain.value = 1; lfo.start(t); lfo.stop(end + 0.4);
+    [[1, 0.5], [2, 0.3], [3, 0.12], [4, 0.14], [0.5, 0.2]].forEach(([h, a]) => { const pg = actx.createGain(); pg.gain.value = a; pg.connect(trem); osc("sine", f * h, t, end + 0.4, pg); });
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v * 1.05, t + 0.05); g.gain.setValueAtTime(v * 1.05, end); g.gain.setTargetAtTime(0, end, 0.09);
+    return;
+  }
+  /* glass pad: slow swell, long glassy release */
+  const lp = actx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = Math.min(5000, f * 6); lp.Q.value = 2; lp.connect(g);
+  [-7, 0, 7].forEach(dt => osc("triangle", f, t, end + 2.6, lp, dt)); const sp = actx.createGain(); sp.gain.value = 0.25; sp.connect(lp); osc("sine", f * 3, t, end + 2.6, sp);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v * 0.9, t + Math.min(0.7, d * 0.6 + 0.1)); g.gain.setTargetAtTime(0, end, 0.7);
+}
+function playVoice(m, t, d, v) {
+  const f = freq(m), g = actx.createGain(), lp = actx.createBiquadFilter(), pk = actx.createBiquadFilter();
+  lp.type = "lowpass"; lp.frequency.value = Math.min(2600, f * 5); lp.Q.value = 0.4;
+  pk.type = "peaking"; pk.frequency.value = 900; pk.Q.value = 1.4; pk.gain.value = 5;
+  lp.connect(pk); pk.connect(g); out(g);
+  const lfo = actx.createOscillator(), lg = actx.createGain(); lfo.frequency.value = 5.3; lg.gain.setValueAtTime(0, t); lg.gain.linearRampToValueAtTime(f * 0.007, t + 0.45); lfo.connect(lg);
+  const os = [-6, 6].map(dt => { const o = actx.createOscillator(); o.type = "sawtooth"; o.frequency.value = f; o.detune.value = dt; lg.connect(o.frequency); o.connect(lp); return o; });
+  const end = t + d;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + 0.09); g.gain.setTargetAtTime(0, end - 0.02, 0.08);
+  [...os, lfo].forEach(o => { o.start(t); o.stop(end + 0.6); });
+}
+function buildEvents(s) {
+  const bq = barQ(s), ev = [];
+  s.parts.forEach(p => {
+    if (muted.has(p.id)) return;
+    let open = {};
+    s.bars[p.id].forEach((str, b) => {
+      let t = b * bq; const parsed = parseBar(str);
+      parsed.items.forEach(it => {
+        const next = {};
+        if (!it.rest) it.pitches.forEach(pt => {
+          let e = open[pt.midi];
+          if (e) e.d = t + it.q - e.t; else { e = {t, d: it.q, m: pt.midi, kind: p.kind}; ev.push(e); }
+          if (it.tie) next[pt.midi] = e;
+        });
+        open = next; t += it.q;
+      });
+      if (parsed.empty) open = {};
+    });
+  });
+  return ev.sort((a, b) => a.t - b.t);
+}
+function stopPlay() {
+  if (!playing) return;
+  clearInterval(playing.timer); cancelAnimationFrame(playing.raf);
+  playing.gain.gain.setTargetAtTime(0, actx.currentTime, 0.03);
+  const g = playing.gain; setTimeout(() => g.disconnect(), 400);
+  playing = null; $("play").textContent = "▶ Play";
+  hits.forEach(h => h.el && h.el.classList.remove("playing"));
+}
+function startPlay() {
+  initAudio();
+  actx.resume();
+  playGain = actx.createGain(); playGain.connect(master); playGain.connect(wet);
+  const ev = buildEvents(score), spq = 60 / score.tempo, bq = barQ(score);
+  const from = Math.max(0, Math.min(score.nbars - 1, ($("fromBar").value | 0) - 1)), q0 = from * bq;
+  const t0 = actx.currentTime + 0.12 - q0 * spq, endQ = score.nbars * bq;
+  let i = ev.findIndex(e => e.t >= q0 - 1e-6); if (i < 0) i = ev.length;
+  const gain = playGain;
+  const pump = () => {
+    const horizon = actx.currentTime + 0.5;
+    while (i < ev.length && t0 + ev[i].t * spq < horizon) {
+      const e = ev[i++], start = t0 + e.t * spq, dur = Math.max(0.05, e.d * spq);
+      if (e.kind === "piano") playPiano(e.m, start, dur, 0.22); else playVoice(e.m, start, dur, 0.075);
+    }
+  };
+  let last = -1;
+  const tick = () => {
+    if (!playing) return;
+    const q = (actx.currentTime - t0) / spq;
+    if (q >= endQ + 0.2) { stopPlay(); return; }
+    const b = Math.max(0, Math.floor(q / bq));
+    if (b !== last) { hits.forEach(h => h.el && h.el.classList.toggle("playing", h.bar === b)); last = b; }
+  };
+  pump();
+  playing = {timer: setInterval(() => { pump(); tick(); }, 100), gain, raf: 0};
+  $("play").textContent = "■ Stop";
+}
+$("play").onclick = () => playing ? stopPlay() : startPlay();
+
+/* ---------- exports ---------- */
+function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+const XTYPE = {w: "whole", h: "half", q: "quarter", "8": "eighth", "16": "16th", "32": "32nd"};
+const DYN = new Set(["ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "sf", "sfz", "fp", "rfz"]);
+function musicXML(s) {
+  const DIV = 24, bq = barQ(s), [tn, td] = s.time.split("/");
+  const fifths = FIFTHS[s.key] || 0, minor = s.key.endsWith("m");
+  const pianos = s.parts.filter(p => p.kind === "piano");
+  const groups = []; // each: {id,name,staves:[part]}
+  s.parts.forEach(p => {
+    const pianoProg = PIANO_SOUNDS[s.pianoSound || "grand"].gm + 1;
+    if (p.kind === "piano" && pianos.length === 2) { if (p === pianos[0]) groups.push({id: "P_PIANO", name: "Piano", staves: pianos, program: pianoProg}); }
+    else groups.push({id: "P_" + p.id.replace(/\W/g, ""), name: p.name, staves: [p], program: p.kind === "piano" ? pianoProg : 53});
+  });
+  let xml = `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">\n<score-partwise version="4.0">\n<work><work-title>${esc(s.title)}</work-title></work>\n<identification><encoding><software>Choir Score Writer</software></encoding></identification>\n<part-list>\n`;
+  groups.forEach((g, gi) => { xml += `<score-part id="${g.id}"><part-name>${esc(g.name)}</part-name><score-instrument id="${g.id}-I1"><instrument-name>${esc(g.name)}</instrument-name></score-instrument><midi-instrument id="${g.id}-I1"><midi-channel>${gi % 15 + 1 + (gi % 15 >= 9 ? 1 : 0)}</midi-channel><midi-program>${g.program}</midi-program></midi-instrument></score-part>\n`; });
+  xml += `</part-list>\n`;
+  groups.forEach((g, gi) => {
+    xml += `<part id="${g.id}">\n`;
+    const state = g.staves.map(() => ({tie: {}, cont: false}));
+    for (let b = 0; b < s.nbars; b++) {
+      xml += `<measure number="${b + 1}">`;
+      if (b === 0) {
+        xml += `<attributes><divisions>${DIV}</divisions><key><fifths>${fifths}</fifths><mode>${minor ? "minor" : "major"}</mode></key><time><beats>${tn}</beats><beat-type>${td}</beat-type></time>`;
+        if (g.staves.length > 1) xml += `<staves>${g.staves.length}</staves>`;
+        g.staves.forEach((p, si) => {
+          const num = g.staves.length > 1 ? ` number="${si + 1}"` : "";
+          xml += p.clef === "bass" ? `<clef${num}><sign>F</sign><line>4</line></clef>` : p.clef === "treble8vb" ? `<clef${num}><sign>G</sign><line>2</line><clef-octave-change>-1</clef-octave-change></clef>` : `<clef${num}><sign>G</sign><line>2</line></clef>`;
+        });
+        xml += `</attributes>`;
+        if (gi === 0) xml += `<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${s.tempo}</per-minute></metronome></direction-type><sound tempo="${s.tempo}"/></direction>`;
+      }
+      g.staves.forEach((p, si) => {
+        const st = state[si], staffTag = g.staves.length > 1 ? `<staff>${si + 1}</staff>` : "", voiceNo = si * 4 + 1;
+        if (si > 0) xml += `<backup><duration>${Math.round(bq * DIV)}</duration></backup>`;
+        const parsed = parseBar(s.bars[p.id][b]);
+        if (parsed.empty) { xml += `<note><rest measure="yes"/><duration>${Math.round(bq * DIV)}</duration><voice>${voiceNo}</voice>${staffTag}</note>`; st.tie = {}; return; }
+        parsed.items.forEach(it => {
+          it.marks.forEach(mk => {
+            const k = mk.replace(/\.$/, "");
+            xml += `<direction placement="${p.kind === "voice" ? "above" : "below"}"><direction-type>${DYN.has(k) ? `<dynamics><${k}/></dynamics>` : `<words font-style="italic">${esc(mk)}</words>`}</direction-type>${staffTag}</direction>`;
+          });
+          const dur = Math.round(it.q * DIV);
+          const dots = "<dot/>".repeat(it.dots), tm = it.trip ? `<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>` : "";
+          if (it.rest) { xml += `<note><rest/><duration>${dur}</duration><voice>${voiceNo}</voice><type>${XTYPE[it.dur]}</type>${dots}${tm}${staffTag}</note>`; st.tie = {}; return; }
+          const nextTie = {};
+          it.pitches.forEach((pt, k) => {
+            const stop = !!st.tie[pt.midi], start = it.tie;
+            if (start) nextTie[pt.midi] = true;
+            let lyr = "";
+            if (k === 0 && it.lyric && p.kind === "voice") {
+              const cont = /-$/.test(it.lyric), text = it.lyric.replace(/-$/, "");
+              const syl = st.cont ? (cont ? "middle" : "end") : (cont ? "begin" : "single");
+              lyr = `<lyric number="1"><syllabic>${syl}</syllabic><text>${esc(text)}</text></lyric>`; st.cont = cont;
+            }
+            const ties = (stop ? `<tie type="stop"/>` : "") + (start ? `<tie type="start"/>` : "");
+            const tied = (stop || start) ? `<notations>${stop ? `<tied type="stop"/>` : ""}${start ? `<tied type="start"/>` : ""}</notations>` : "";
+            xml += `<note>${k ? "<chord/>" : ""}<pitch><step>${pt.step}</step>${pt.alter ? `<alter>${pt.alter}</alter>` : ""}<octave>${pt.oct}</octave></pitch><duration>${dur}</duration>${ties}<voice>${voiceNo}</voice><type>${XTYPE[it.dur]}</type>${dots}${tm}${staffTag}${tied}${lyr}</note>`;
+          });
+          st.tie = nextTie;
+        });
+        const short = bq - parsed.total;
+        if (short > 1e-6) xml += `<forward><duration>${Math.round(short * DIV)}</duration>${staffTag}</forward>`;
+      });
+      if (b === s.nbars - 1) xml += `<barline location="right"><bar-style>light-heavy</bar-style></barline>`;
+      xml += `</measure>\n`;
+    }
+    xml += `</part>\n`;
+  });
+  return xml + `</score-partwise>\n`;
+}
+function midiFile(s) {
+  const PPQ = 480, bytes = [];
+  const vlq = n => { const a = [n & 127]; while ((n >>= 7)) a.unshift((n & 127) | 128); return a; };
+  const str = t => [...new TextEncoder().encode(t)];
+  const track = evs => { evs.sort((a, b) => a.t - b.t || a.o - b.o); let last = 0, d = []; evs.forEach(e => { d.push(...vlq(e.t - last), ...e.b); last = e.t; }); d.push(0, 0xFF, 0x2F, 0); return [...str("MTrk"), d.length >>> 24 & 255, d.length >>> 16 & 255, d.length >>> 8 & 255, d.length & 255, ...d]; };
+  const tracks = [];
+  const us = Math.round(60000000 / s.tempo), [tn, td] = s.time.split("/").map(Number);
+  const nm = str(s.title);
+  tracks.push(track([{t: 0, o: 0, b: [0xFF, 0x03, ...vlq(nm.length), ...nm]}, {t: 0, o: 0, b: [0xFF, 0x51, 3, us >> 16 & 255, us >> 8 & 255, us & 255]}, {t: 0, o: 0, b: [0xFF, 0x58, 4, tn, Math.log2(td), 24, 8]}]));
+  const all = buildEventsAll(s);
+  s.parts.forEach((p, i) => {
+    let ch = i % 15; if (ch >= 9) ch++;
+    const name = str(p.name);
+    const evs = [{t: 0, o: 0, b: [0xFF, 0x03, ...vlq(name.length), ...name]}, {t: 0, o: 0, b: [0xC0 | ch, p.kind === "piano" ? PIANO_SOUNDS[s.pianoSound || "grand"].gm : 52]}];
+    all.filter(e => e.pid === p.id).forEach(e => {
+      const a = Math.round(e.t * PPQ), z = Math.round((e.t + e.d) * PPQ) - 1;
+      evs.push({t: a, o: 2, b: [0x90 | ch, e.m, p.kind === "piano" ? 80 : 90]}, {t: Math.max(a + 1, z), o: 1, b: [0x80 | ch, e.m, 0]});
+    });
+    tracks.push(track(evs));
+  });
+  bytes.push(...str("MThd"), 0, 0, 0, 6, 0, 1, 0, tracks.length, PPQ >> 8, PPQ & 255);
+  tracks.forEach(t => bytes.push(...t));
+  return new Uint8Array(bytes);
+}
+function buildEventsAll(s) { const keep = muted; muted = new Set(); const out = []; s.parts.forEach(p => { const sub = {...s, parts: [p]}; buildEvents(sub).forEach(e => out.push({...e, pid: p.id})); }); muted = keep; return out; }
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(d) { let c = 0xFFFFFFFF; for (let i = 0; i < d.length; i++) c = CRC[(c ^ d[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function zip(files) {
+  const parts = [], central = []; let off = 0;
+  const u16 = n => [n & 255, n >> 8 & 255], u32 = n => [n & 255, n >>> 8 & 255, n >>> 16 & 255, n >>> 24 & 255];
+  files.forEach(f => {
+    const name = new TextEncoder().encode(f.name), crc = crc32(f.data), sz = f.data.length;
+    const head = [...u32(0x04034b50), ...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(33), ...u32(crc), ...u32(sz), ...u32(sz), ...u16(name.length), ...u16(0)];
+    parts.push(new Uint8Array(head), name, f.data);
+    central.push(new Uint8Array([...u32(0x02014b50), ...u16(20), ...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(33), ...u32(crc), ...u32(sz), ...u32(sz), ...u16(name.length), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(off)]), name);
+    off += head.length + name.length + sz;
+  });
+  const cdSize = central.reduce((a, c) => a + c.length, 0);
+  const end = new Uint8Array([...u32(0x06054b50), 0, 0, 0, 0, ...u16(files.length), ...u16(files.length), ...u32(cdSize), ...u32(off), 0, 0]);
+  return new Blob([...parts, ...central, end], {type: "application/zip"});
+}
+function fileBase() { return (score.title || "score").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-") || "score"; }
+async function offer(filename, data) {
+  const dl = await downloadsPromise;
+  if (!dl) { /* opened outside Claude: an ordinary browser download */
+    const a = document.createElement("a"); a.href = URL.createObjectURL(data instanceof Blob ? data : new Blob([data])); a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); $("fileMenu").open = false; return;
+  }
+  try { await dl.save({filename, data}); $("fileMenu").open = false; }
+  catch (e) { if (e && e.code !== "declined") { log.push({who: "err", text: "The file couldn't be saved here (" + (e.code || "error") + ")."}); renderLog(); } }
+}
+const enc8 = s => new TextEncoder().encode(s);
+function projectJson() { return JSON.stringify({app: "choir-score-writer", version: 1, score}, null, 1); }
+async function busyMenu(label, job) {
+  const st = $("status"); st.textContent = label;
+  try { await job(); } catch (e) { log.push({who: "err", text: e && e.message === "mp3" ? "The MP3 encoder couldn't load. Check the connection, or save as WAV." : "That file couldn't be made: " + (e && e.message || e)}); renderLog(); }
+  finally { st.textContent = ""; }
+}
+$("exXml").onclick = () => offer(fileBase() + ".zip", zip([{name: fileBase() + ".musicxml", data: enc8(musicXML(score))}]));
+$("exMid").onclick = () => offer(fileBase() + ".zip", zip([{name: fileBase() + ".mid", data: midiFile(score)}]));
+$("exWav").onclick = () => busyMenu("Rendering audio…", async () => { const b = await renderAudio(); await offer(fileBase() + "-wav.zip", zip([{name: fileBase() + ".wav", data: wavBytes(b)}])); });
+$("exMp3").onclick = () => busyMenu("Rendering audio and encoding MP3…", async () => { const b = await renderAudio(); const m = await mp3Bytes(b); await offer(fileBase() + "-mp3.zip", zip([{name: fileBase() + ".mp3", data: m}])); });
+$("exAll").onclick = () => busyMenu("Rendering audio…", async () => {
+  const b = await renderAudio();
+  await offer(fileBase() + "-all.zip", zip([{name: fileBase() + ".json", data: enc8(projectJson())}, {name: fileBase() + ".musicxml", data: enc8(musicXML(score))}, {name: fileBase() + ".mid", data: midiFile(score)}, {name: fileBase() + ".wav", data: wavBytes(b)}]));
+});
+$("exSvg").onclick = () => {
+  const svg = sheet.querySelector("svg"); if (!svg) return;
+  const c = svg.cloneNode(true); c.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  const bg = document.createElementNS("http://www.w3.org/2000/svg", "rect"); bg.setAttribute("width", "100%"); bg.setAttribute("height", "100%"); bg.setAttribute("fill", "#ffffff"); c.insertBefore(bg, c.firstChild);
+  offer(fileBase() + ".svg", new XMLSerializer().serializeToString(c));
+};
+$("exJson").onclick = () => offer(fileBase() + ".json", projectJson());
+$("imJson").onclick = () => $("fileIn").click();
+
+/* ---------- opening files ---------- */
+function note(text) { log.push({who: "claude", text}); save(); renderLog(); }
+function fail(text) { log.push({who: "err", text}); save(); renderLog(); }
+async function unzip(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), files = {};
+  let eocd = -1; for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 66000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error("not a zip");
+  const count = dv.getUint16(eocd + 10, true); let p = dv.getUint32(eocd + 16, true);
+  for (let k = 0; k < count; k++) {
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true), nlen = dv.getUint16(p + 28, true), elen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true), loff = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(bytes.subarray(p + 46, p + 46 + nlen));
+    const start = loff + 30 + dv.getUint16(loff + 26, true) + dv.getUint16(loff + 28, true), raw = bytes.subarray(start, start + csize);
+    files[name] = method === 0 ? raw : method === 8 ? new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer()) : null;
+    p += 46 + nlen + elen + clen;
+  }
+  return files;
+}
+function keyName(fifths, minor) { const k = Object.keys(FIFTHS).find(k => FIFTHS[k] === fifths && k.endsWith("m") === !!minor && KEYS.includes(k)); return k || Object.keys(FIFTHS).find(k => FIFTHS[k] === fifths && !k.endsWith("m")) || "C"; }
+function partIdFor(name, used) {
+  const base = /^sop/i.test(name) ? "S" : /^alt/i.test(name) ? "A" : /^ten/i.test(name) ? "T" : /^bass|^bar/i.test(name) ? "B" : "P";
+  let id = base, n = 2; while (used.has(id)) id = base + n++; used.add(id); return id;
+}
+/* timeline [{t, d, pitches:[midi]}] in quarters -> bar strings, tying across bar lines */
+function timelineToBars(evs, bq, startBar) {
+  const bars = [];
+  const put = (b, items) => { while (bars.length <= b) bars.push([]); bars[b].push(...items); };
+  let pos = startBar * bq;
+  evs.forEach(e => {
+    if (e.t > pos + 1e-9) { // rest gap
+      let t = pos; while (t < e.t - 1e-9) { const b = Math.floor(t / bq + 1e-9), seg = Math.min(e.t, (b + 1) * bq) - t; put(b, restsFor(seg)); t += seg; }
+    }
+    let t = Math.max(e.t, pos), end = e.t + e.d;
+    while (t < end - 1e-9) {
+      const b = Math.floor(t / bq + 1e-9), seg = Math.min(end, (b + 1) * bq) - t, pieces = restsFor(seg);
+      pieces.forEach((pc, i) => { pc.rest = false; pc.pitches = e.pitches.map(fromMidi).sort((a, b2) => a.midi - b2.midi); pc.tie = (i < pieces.length - 1) || (t + seg < end - 1e-9); pc.lyric = (i === 0 && t === e.t && e.lyric) || ""; pc.marks = []; });
+      put(b, pieces); t += seg;
+    }
+    pos = Math.max(pos, end);
+  });
+  const last = Math.ceil(pos / bq - 1e-9);
+  for (let b = startBar; b < last; b++) {
+    const items = bars[b] || []; const sum = items.reduce((a, i) => a + i.q, 0);
+    if (sum < bq - 1e-9) items.push(...restsFor(bq - sum)); bars[b] = items;
+  }
+  return bars.map(items => items ? barString(items) : "");
+}
+function importMusicXML(text) {
+  const doc = new DOMParser().parseFromString(text, "application/xml");
+  if (doc.querySelector("parsererror") || !doc.querySelector("part")) throw new Error("This isn't MusicXML.");
+  const s = {title: (doc.querySelector("work-title, movement-title")?.textContent || "Imported").trim(), tempo: 90, time: "4/4", key: "C", parts: [], bars: {}, nbars: 1};
+  const snd = doc.querySelector("sound[tempo]"), met = doc.querySelector("metronome per-minute"); s.tempo = Math.round(+(snd?.getAttribute("tempo") || met?.textContent || 90));
+  const fifths = doc.querySelector("key fifths"), mode = doc.querySelector("key mode"); if (fifths) s.key = keyName(+fifths.textContent, mode && /minor/i.test(mode.textContent));
+  const bt = doc.querySelector("time beats"), bty = doc.querySelector("time beat-type"); if (bt && bty) s.time = bt.textContent.trim() + "/" + bty.textContent.trim();
+  const names = {}; doc.querySelectorAll("score-part").forEach(sp => names[sp.id] = sp.querySelector("part-name")?.textContent?.trim() || sp.id);
+  const used = new Set(), TYPE = {whole: "w", half: "h", quarter: "q", eighth: "8", "16th": "16", "32nd": "32"};
+  doc.querySelectorAll("part").forEach(partEl => {
+    const pname0 = names[partEl.id] || "Part";
+    let div = 1, staves = 1; const clefs = {}, staffItems = {}, voiceOf = {}, marks = {};
+    const measures = [...partEl.querySelectorAll(":scope > measure")];
+    measures.forEach((m, mi) => {
+      [...m.children].forEach(el => {
+        if (el.tagName === "attributes") {
+          const d = el.querySelector("divisions"); if (d) div = +d.textContent;
+          const st = el.querySelector("staves"); if (st) staves = +st.textContent;
+          el.querySelectorAll("clef").forEach(c => { const n = +(c.getAttribute("number") || 1), sign = c.querySelector("sign")?.textContent, oc = +(c.querySelector("clef-octave-change")?.textContent || 0); clefs[n] = sign === "F" ? "bass" : oc === -1 ? "treble8vb" : "treble"; });
+        } else if (el.tagName === "direction") {
+          const n = +(el.querySelector("staff")?.textContent || 1), dyn = el.querySelector("dynamics > *"), w = el.querySelector("words");
+          const mk = dyn ? dyn.tagName : w ? w.textContent.trim().replace(/\s+/g, "_") : ""; if (mk) (marks[n] ||= []).push(mk);
+        } else if (el.tagName === "note") {
+          if (el.querySelector("grace")) return;
+          const n = +(el.querySelector("staff")?.textContent || 1), v = el.querySelector("voice")?.textContent || "1";
+          if (!voiceOf[n]) voiceOf[n] = v; if (voiceOf[n] !== v) return;
+          const list = ((staffItems[n] ||= [])[mi] ||= []);
+          const pitchEl = el.querySelector("pitch"), isChord = !!el.querySelector("chord");
+          const p = pitchEl ? mkPitch(pitchEl.querySelector("step").textContent, +(pitchEl.querySelector("alter")?.textContent || 0), +pitchEl.querySelector("octave").textContent) : null;
+          if (isChord && list.length) { if (p) list[list.length - 1].pitches.push(p); return; }
+          const q = (+(el.querySelector("duration")?.textContent || 0)) / div;
+          const ty = TYPE[el.querySelector("type")?.textContent], dots = el.querySelectorAll("dot").length, trip = el.querySelector("time-modification actual-notes")?.textContent === "3";
+          const lyr = el.querySelector("lyric"); let lyric = "";
+          if (lyr) { lyric = (lyr.querySelector("text")?.textContent || "").trim(); if (/begin|middle/.test(lyr.querySelector("syllabic")?.textContent || "")) lyric += "-"; }
+          const it = {dur: ty || "q", dots, trip, tie: !!el.querySelector('tie[type="start"]'), lyric, marks: marks[n] || [], rest: !p, pitches: p ? [p] : [], q};
+          marks[n] = [];
+          if (!ty || el.querySelector('rest[measure="yes"]')) { list.push(...(p ? [] : restsFor(q))); if (p) { const pcs = restsFor(q); pcs.forEach((pc, i) => { pc.rest = false; pc.pitches = [p]; pc.tie = i < pcs.length - 1 || it.tie; pc.lyric = i ? "" : lyric; }); list.push(...pcs); } return; }
+          list.push(it);
+        }
+      });
+    });
+    const piano = staves > 1 || /piano|keyboard|organ|pno/i.test(pname0);
+    for (let n = 1; n <= staves; n++) {
+      const name = staves > 1 ? `${pname0} ${n === 1 ? "RH" : n === 2 ? "LH" : n}` : pname0;
+      const want = n === 1 ? "PR" : "PL";
+      const id = piano && staves === 2 && !used.has(want) ? (used.add(want), want) : partIdFor(name, used);
+      s.parts.push({id, name, clef: clefs[n] || (n > 1 ? "bass" : "treble"), kind: piano ? "piano" : "voice"});
+      s.bars[id] = measures.map((m, mi) => { const items = (staffItems[n] || [])[mi]; if (!items || items.every(i => i.rest)) return ""; items.forEach(i => i.pitches.sort((a, b) => a.midi - b.midi)); return barString(items); });
+    }
+    s.nbars = Math.max(s.nbars, measures.length);
+  });
+  return s;
+}
+function parseMidi(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const str = (o, n) => String.fromCharCode(...bytes.subarray(o, o + n));
+  if (str(0, 4) !== "MThd") throw new Error("This isn't a MIDI file.");
+  const fmt = dv.getUint16(8), ntr = dv.getUint16(10), divw = dv.getUint16(12), ppq = divw & 0x8000 ? 480 : divw;
+  let p = 8 + dv.getUint32(4), tempo = null, ts = null, key = null; const groups = {};
+  for (let tr = 0; tr < ntr && p < bytes.length; tr++) {
+    if (str(p, 4) !== "MTrk") break;
+    const len = dv.getUint32(p + 4), end = p + 8 + len; let i = p + 8, tick = 0, run = 0, tname = "";
+    const vlq = () => { let v = 0, b; do { b = bytes[i++]; v = (v << 7) | (b & 127); } while (b & 128); return v; };
+    const open = {};
+    while (i < end) {
+      tick += vlq(); let st = bytes[i];
+      if (st & 0x80) { i++; run = st; } else st = run;
+      if (st === 0xFF) { const ty = bytes[i++], l = vlq(), d = bytes.subarray(i, i + l); i += l;
+        if (ty === 0x51 && tempo == null) tempo = Math.round(60000000 / ((d[0] << 16) | (d[1] << 8) | d[2]));
+        else if (ty === 0x58 && !ts) ts = d[0] + "/" + Math.pow(2, d[1]);
+        else if (ty === 0x59 && !key) key = keyName((d[0] << 24) >> 24, d[1] === 1);
+        else if (ty === 0x03 && !tname) tname = new TextDecoder().decode(d).trim();
+        continue; }
+      if (st === 0xF0 || st === 0xF7) { i += vlq(); continue; }
+      const type = st & 0xF0, ch = st & 15, a = bytes[i++], b = (type === 0xC0 || type === 0xD0) ? 0 : bytes[i++];
+      const gk = fmt === 0 ? "c" + ch : "t" + tr;
+      const g = groups[gk] ||= {name: "", notes: [], ch, program: null};
+      if (!g.name && tname) g.name = tname;
+      if (type === 0xC0 && g.program == null) g.program = a;
+      if (ch === 9) continue;
+      if (type === 0x90 && b > 0) open[ch * 128 + a] = {t: tick, g};
+      else if (type === 0x80 || (type === 0x90 && b === 0)) { const o = open[ch * 128 + a]; if (o) { o.g.notes.push({t: o.t / ppq, d: (tick - o.t) / ppq, m: a}); delete open[ch * 128 + a]; } }
+    }
+    Object.values(groups).forEach(g => { if (!g.name && tname) g.name = tname; });
+    p = end;
+  }
+  return {tempo: tempo || 120, time: ts && /^\d{1,2}\/(2|4|8|16)$/.test(ts) ? ts : "4/4", key: key || "C", groups: Object.values(groups).filter(g => g.notes.length)};
+}
+function notesToTimeline(notes) {
+  const qz = x => Math.round(x * 4) / 4, by = new Map();
+  notes.forEach(n => { const t = qz(n.t), e = Math.max(t + 0.25, qz(n.t + n.d)); const g = by.get(t) || {t, d: e - t, pitches: []}; g.d = Math.min(g.d, e - t); if (!g.pitches.includes(n.m)) g.pitches.push(n.m); by.set(t, g); });
+  const evs = [...by.values()].sort((a, b) => a.t - b.t);
+  evs.forEach((e, i) => { if (evs[i + 1]) e.d = Math.min(e.d, evs[i + 1].t - e.t); });
+  return evs.filter(e => e.d > 0);
+}
+function importMidi(bytes, title) {
+  const mid = parseMidi(bytes), s = {title, tempo: mid.tempo, time: mid.time, key: mid.key, parts: [], bars: {}, nbars: 1};
+  const bq = barQ(s), used = new Set();
+  mid.groups.slice(0, 10).forEach((g, gi) => {
+    const tl = notesToTimeline(g.notes); if (!tl.length) return;
+    const avg = g.notes.reduce((a, n) => a + n.m, 0) / g.notes.length, chordal = tl.some(e => e.pitches.length > 1);
+    const name = g.name || `Part ${gi + 1}`, piano = chordal || (g.program != null && g.program < 8) || /piano|keys/i.test(name);
+    const id = partIdFor(name, used);
+    if (piano && !s.pianoSound) s.pianoSound = Object.keys(PIANO_SOUNDS).find(k => PIANO_SOUNDS[k].gm === g.program);
+    s.parts.push({id, name, clef: avg < 55 ? "bass" : (!piano && avg < 62 && /ten/i.test(name)) ? "treble8vb" : "treble", kind: piano ? "piano" : "voice"});
+    s.bars[id] = timelineToBars(tl, bq, 0);
+    s.nbars = Math.max(s.nbars, s.bars[id].length);
+  });
+  s.parts.sort((a, b) => (a.kind === "piano") - (b.kind === "piano"));
+  if (!s.parts.length) throw new Error("No notes were found in that MIDI file.");
+  return s;
+}
+/* recording -> melody: YIN pitch tracking on a downsampled mono signal */
+let pendingAudio = null;
+async function analyseAudio(arrayBuf) {
+  const tmp = new OfflineAudioContext(1, 1, 44100);
+  const buf = await tmp.decodeAudioData(arrayBuf);
+  const f = Math.max(1, Math.round(buf.sampleRate / 11025)), sr = buf.sampleRate / f, n = Math.floor(buf.length / f), x = new Float32Array(n);
+  for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) { let s = 0; for (let k = 0; k < f; k++) s += d[i * f + k] || 0; x[i] += s / f / buf.numberOfChannels; } }
+  const W = 256, minLag = Math.floor(sr / 1100), maxLag = Math.ceil(sr / 60), hop = Math.round(sr * 0.01), frames = [];
+  let peak = 0; for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(x[i]));
+  const dfn = new Float32Array(maxLag + 1);
+  for (let s = 0; s + W + maxLag < n; s += hop) {
+    let rms = 0; for (let j = 0; j < W; j++) rms += x[s + j] * x[s + j]; rms = Math.sqrt(rms / W);
+    if (rms < peak * 0.04) { frames.push(null); continue; }
+    let run = 0, tau = -1;
+    for (let t = 1; t <= maxLag; t++) { let d = 0; for (let j = 0; j < W; j++) { const v = x[s + j] - x[s + j + t]; d += v * v; } run += d; dfn[t] = run ? d * t / run : 1; }
+    for (let t = minLag; t < maxLag; t++) if (dfn[t] < 0.15) { while (t + 1 < maxLag && dfn[t + 1] < dfn[t]) t++; tau = t; break; }
+    if (tau < 0) { frames.push(null); continue; }
+    const a = dfn[tau - 1], b = dfn[tau], c = dfn[tau + 1] ?? b, den = a + c - 2 * b, tt = tau + (den ? (a - c) / (2 * den) : 0);
+    frames.push(69 + 12 * Math.log2(sr / tt / 440));
+  }
+  // smooth, then cut into notes
+  const med = frames.map((v, i) => { if (v == null) return null; const w = frames.slice(Math.max(0, i - 2), i + 3).filter(z => z != null).sort((p, q) => p - q); return w[w.length >> 1]; });
+  const notes = []; let cur = null;
+  med.forEach((v, i) => {
+    if (v != null && cur && Math.abs(v - cur.sum / cur.n) < 0.7) { cur.sum += v; cur.n++; cur.vals.push(v); return; }
+    if (cur && cur.n >= 6) notes.push({t: cur.i * 0.01, d: cur.n * 0.01, m: Math.round(cur.vals.sort((p, q) => p - q)[cur.vals.length >> 1])});
+    cur = v == null ? null : {i, n: 1, sum: v, vals: [v]};
+  });
+  if (cur && cur.n >= 6) notes.push({t: cur.i * 0.01, d: cur.n * 0.01, m: Math.round(cur.vals.sort((p, q) => p - q)[cur.vals.length >> 1])});
+  // drop short blips far from both neighbours (octave slips between notes)
+  return notes.filter((n, i) => !(n.d < 0.25 && [notes[i - 1], notes[i + 1]].filter(Boolean).every(o => Math.abs(o.m - n.m) > 9)));
+}
+function openAudioPanel(notes, name) {
+  pendingAudio = notes;
+  const sp = $("apPart"); sp.innerHTML = ""; score.parts.forEach(p => sp.add(new Option(p.name, p.id)));
+  const avg = notes.reduce((a, n) => a + n.m, 0) / notes.length;
+  const guess = score.parts.find(p => p.kind === "voice" && (avg >= 62 ? p.id === "S" : avg >= 55 ? p.id === "A" : avg >= 48 ? p.id === "T" : p.id === "B")) || score.parts[0];
+  sp.value = guess.id;
+  $("apBar").value = sel ? Math.min(sel.a, sel.b) + 1 : 1; $("apBar").max = score.nbars + 1; $("apTempo").value = score.tempo;
+  $("apInfo").textContent = `Found ${notes.length} notes in “${name}”, from ${pname(fromMidi(Math.min(...notes.map(n => n.m))))} to ${pname(fromMidi(Math.max(...notes.map(n => n.m))))}.`;
+  $("audioPanel").hidden = false; $("apGo").focus();
+}
+$("apClose").onclick = () => { $("audioPanel").hidden = true; pendingAudio = null; };
+$("apGo").onclick = () => {
+  if (!pendingAudio) return;
+  const pid = $("apPart").value, start = Math.max(0, ($("apBar").value | 0) - 1), tempo = Math.max(20, Math.min(240, +$("apTempo").value || score.tempo));
+  const spq = 60 / tempo, first = pendingAudio[0].t;
+  const raw = pendingAudio.map(n => ({t: (n.t - first) / spq, d: n.d / spq, m: n.m}));
+  raw.forEach((n, i) => { const nx = raw[i + 1]; if (nx && nx.t - (n.t + n.d) < 0.5) n.d = nx.t - n.t; }); // sung notes run into the next one
+  const tl = notesToTimeline(raw);
+  const bq = barQ(score), bars = timelineToBars(tl.map(e => ({...e, t: e.t + start * bq})), bq, start);
+  commit(() => {
+    while (score.nbars < bars.length) { score.parts.forEach(p => score.bars[p.id].push("")); score.nbars++; }
+    bars.forEach((s, b) => { if (b >= start) score.bars[pid][b] = s; });
+  });
+  $("audioPanel").hidden = true; pendingAudio = null;
+  note(`Wrote the recording into ${score.parts.find(p => p.id === pid).name}, bars ${start + 1}–${bars.length}. Play it back and drag any wrong notes into place.`);
+};
+async function openFile(f) {
+  const name = f.name, ext = (name.split(".").pop() || "").toLowerCase();
+  const bytes = new Uint8Array(await f.arrayBuffer());
+  const title = name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ");
+  const useScore = (s, what) => { commit(() => { score = normalise(s); }); sel = null; selNote = null; render(); note(`Opened ${what} “${name}”: ${score.nbars} bars, ${score.parts.map(p => p.name).join(", ")}.`); };
+  if (ext === "json") { const d = JSON.parse(new TextDecoder().decode(bytes)); const s = d.score || d; if (!Array.isArray(s.parts) || !s.bars) throw new Error("That .json isn't a piece saved from this app."); return useScore(clone(s), "the project"); }
+  if (ext === "mid" || ext === "midi") return useScore(importMidi(bytes, title), "the MIDI file");
+  if (ext === "musicxml" || ext === "xml") return useScore(importMusicXML(new TextDecoder().decode(bytes)), "the MusicXML file");
+  if (ext === "mxl" || ext === "zip") {
+    const files = await unzip(bytes), names = Object.keys(files).filter(k => files[k] && !/^__MACOSX/.test(k));
+    const pick = re => names.find(k => re.test(k) && !/META-INF/i.test(k));
+    let k = ext === "zip" ? pick(/\.json$/i) : null;
+    if (k) { const d = JSON.parse(new TextDecoder().decode(files[k])); return useScore(clone(d.score || d), "the project"); }
+    k = pick(/\.(musicxml|xml)$/i); if (k) return useScore(importMusicXML(new TextDecoder().decode(files[k])), "the MusicXML file");
+    k = pick(/\.midi?$/i); if (k) return useScore(importMidi(files[k], title), "the MIDI file");
+    k = pick(/\.(wav|mp3|m4a|ogg|flac)$/i); if (k) { const notes = await analyseAudio(files[k].slice().buffer); if (!notes.length) throw new Error("No clear notes were heard in that recording."); return openAudioPanel(notes, k); }
+    throw new Error("Nothing in that .zip could be opened.");
+  }
+  if (/^(wav|mp3|m4a|ogg|flac|aac|webm)$/.test(ext) || (f.type || "").startsWith("audio/")) {
+    $("status").textContent = "Listening to the recording…";
+    try { const notes = await analyseAudio(bytes.buffer); if (!notes.length) throw new Error("No clear notes were heard in that recording."); openAudioPanel(notes, name); }
+    finally { $("status").textContent = ""; }
+    return;
+  }
+  throw new Error("This app opens .json, MIDI, MusicXML, .zip and audio files.");
+}
+$("fileIn").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  $("fileMenu").open = false;
+  try { await openFile(f); } catch (err) { fail((err && err.message) || "That file couldn't be opened."); }
+};
+$("newPiece").onclick = () => { commit(() => { score = blankScore(); }); $("fileMenu").open = false; };
+downloadsPromise.then(d => { if (!d && window.claude) $("dlNote").hidden = false; });
+
+/* ---------- boot ---------- */
+load(); refresh();
+let rw = 0; new ResizeObserver(() => { const w = sheet.clientWidth; if (Math.abs(w - rw) > 4) { rw = w; render(); } }).observe(sheet);
+document.fonts && document.fonts.ready.then(() => render());
+</script>
